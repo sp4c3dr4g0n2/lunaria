@@ -218,7 +218,7 @@ const STAGES: [Stage; 7] = [
         ask: "Collect the evidence. Search, open the best pages with web_fetch, and record each finding with fact_add: market, competitor, supplier, price, customer and risk. Put the page's exact words in quote; what you cannot quote is stored as an estimate. Look for evidence against the idea too. Record a finding as soon as you have it. Aim for eight, and stop there.",
         missing: |c, id, _| (count(c, "facts", id) < 5).then(|| "at least five findings recorded with fact_add".into()) },
     Stage { id: "plan", title: "Plan", tools: &["file_write"], again: &["file_write"], steps: 6,
-        ask: "Write the file {dir}/plan.md: customer, problem, offer, price, channels, competitors, costs, risks, and what would prove the idea wrong. Mark every figure as sourced or estimated. About 700 words.",
+        ask: "Write the file {dir}/plan.md: customer, problem, offer, price, channels, competitors, costs, risks, and what would prove the idea wrong. After a figure taken from a verified finding write [fact N] with its id. Write [estimate] after every other figure. About 700 words.",
         missing: |_, _, d| lacks(d, "plan.md", 1200) },
     Stage { id: "numbers", title: "Numbers", tools: &["financial_model"], again: &["financial_model"], steps: 6,
         ask: "Run financial_model once with cautious inputs that fit the plan, and explain in assumptions where each one comes from.",
@@ -244,7 +244,7 @@ fn folder(core: &Core, id: i64) -> Result<PathBuf> {
 /// Everything known so far. Research came from outside, so the whole of it is marked.
 fn known(core: &Core, id: i64) -> Result<String> {
     let b = core.one("SELECT name,tagline,summary FROM businesses WHERE id=?", &[&id])?.context("the business was deleted")?;
-    let facts = core.q("SELECT kind,claim,status,source_url FROM facts WHERE business_id=? ORDER BY status DESC LIMIT 30", &[&id])?;
+    let facts = core.q("SELECT id,kind,claim,status,source_url FROM facts WHERE business_id=? ORDER BY status DESC LIMIT 30", &[&id])?;
     let mut s = format!("Business: {b}\nFindings: {}\n", json!(facts));
     for (f, n) in [("plan.md", 6000), ("financial-model.md", 2500)] {
         if let Ok(t) = std::fs::read_to_string(folder(core, id)?.join(f)) {
@@ -252,6 +252,33 @@ fn known(core: &Core, id: i64) -> Result<String> {
         }
     }
     Ok(untrusted("business research", &s))
+}
+
+/// Models like to call a guess "sourced". Only a reference to a finding with a checked source survives, as a link to it.
+fn honest(core: &Core, id: i64, text: &str) -> Result<String> {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some((a, b)) = rest.find('[').and_then(|a| Some((a, a + rest[a..].find(']')?))) {
+        let (mark, after) = (rest[a + 1..b].to_lowercase(), &rest[b + 1..]);
+        out.push_str(&rest[..a]);
+        let cited = mark.strip_prefix("fact ").and_then(|n| n.trim().parse::<i64>().ok());
+        let claims = ["source", "verified", "fonte", "verificat", "fact "].iter().any(|w| mark.starts_with(w));
+        if after.starts_with('(') || !claims {
+            // An ordinary link or a check box. Only the bracket is passed over, since others may follow inside it.
+            out.push('[');
+            rest = &rest[a + 1..];
+            continue;
+        }
+        let url = match cited {
+            Some(n) => core.one("SELECT source_url FROM facts WHERE id=? AND business_id=? AND status='verified'", &[&n, &id])?.and_then(|f| f["source_url"].as_str().map(str::to_owned)),
+            None => None,
+        };
+        match url {
+            Some(u) => out.push_str(&format!("[fact {}]({u})", cited.unwrap_or(0))),
+            None => out.push_str("[estimate]"),
+        }
+        rest = after;
+    }
+    Ok(out + rest)
 }
 
 /// Gives the folder the name of the chosen idea.
@@ -315,6 +342,15 @@ async fn pipeline(core: &Ctx, id: i64) -> Result<String> {
             }
             if s.id == "idea" {
                 settle(core, id)?;
+            }
+            for f in ["plan.md", "marketing.md"] {
+                let p = folder(core, id)?.join(f);
+                if let Ok(t) = std::fs::read_to_string(&p) {
+                    let h = honest(core, id, &t)?;
+                    if h != t {
+                        files::write(core, &p, &h)?;
+                    }
+                }
             }
         }
         match (s.missing)(core, id, &folder(core, id)?) {
@@ -435,5 +471,19 @@ mod tests {
         dashboard(&core, 1).unwrap();
         assert_eq!(count(&core, "dashboards", 1), 1);
         assert_eq!((of_run("run:business-12-idea-2"), of_run("run:ab")), (Some(12), None));
+    }
+
+    #[test]
+    fn unsupported_source_marks_become_estimates() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), crate::secrets::Secrets::memory()).unwrap();
+        core.exec("INSERT INTO businesses(id,name,slug,created) VALUES(1,'a','a',0)", &[]).unwrap();
+        for (id, status) in [(1, "verified"), (2, "estimate")] {
+            core.exec("INSERT INTO facts(id,business_id,kind,claim,status,source_url,created) VALUES(?,1,'market','c',?,'https://x.test/a',0)", &[&id, &status]).unwrap();
+        }
+        let t = "70% [sourced], 5 [fact 1], 6 [Fact 2], 7 [fact 9], [estimate], [x] done, [Verified](https://y.test) [";
+        assert_eq!(honest(&core, 1, t).unwrap(), "70% [estimate], 5 [fact 1](https://x.test/a), 6 [estimate], 7 [estimate], [estimate], [x] done, [Verified](https://y.test) [");
+        let once = honest(&core, 1, t).unwrap();
+        assert_eq!(honest(&core, 1, &once).unwrap(), once, "running again changes nothing");
     }
 }

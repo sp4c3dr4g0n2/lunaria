@@ -46,6 +46,9 @@ pub fn merge_risk(core: &Core) -> Risk {
 }
 
 async fn checks(core: &Core, src: &Path, work: &Path, install: bool) -> Result<String> {
+    if !cfg!(unix) {
+        bail!("changing the source is available on Linux only, because the checks need its sandbox");
+    }
     let home = dirs::home_dir().context("no home folder")?;
     let target = core.data.join("selfdev").join("target");
     std::fs::create_dir_all(&target)?;
@@ -55,8 +58,6 @@ async fn checks(core: &Core, src: &Path, work: &Path, install: bool) -> Result<S
     if link.symlink_metadata().is_err() {
         std::os::unix::fs::symlink(&modules, &link)?;
     }
-    #[cfg(not(unix))]
-    bail!("changing the source is available on Linux only, because the checks need its sandbox ({})", link.display());
     // The speech library's build script downloads this unless it is told where the copy from the last build is.
     let speech = std::fs::read_dir(src.join("src-tauri/target/sherpa-onnx-prebuilt")).into_iter().flatten().flatten().map(|e| e.path().join("lib")).find(|p| p.is_dir());
     let env = format!("export {}HOME={h} CARGO_HOME={h}/.cargo RUSTUP_HOME={h}/.rustup CARGO_TARGET_DIR={t} VELATURA_NESTED=1 PATH={h}/.cargo/bin:$PATH", speech.as_ref().map(|p| format!("SHERPA_ONNX_LIB_DIR={} ", p.display())).unwrap_or_default(), h = home.display(), t = target.display());
@@ -243,6 +244,7 @@ mod tests {
         assert_eq!(merge_risk(&core), Risk::Exec, "unless the user gave full access");
     }
 
+    #[cfg(unix)]
     #[test]
     fn switching_keeps_the_previous_version() {
         let d = tempfile::tempdir().unwrap();

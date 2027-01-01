@@ -165,6 +165,19 @@ pub async fn serve(core: Ctx) {
     }
 }
 
+/// Waits until the new name exists. It asks over HTTPS, because a phone or system that asks too early remembers "unknown" for minutes.
+async fn known(core: &Core, url: &str) {
+    for _ in 0..45 {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let r = core.http.get("https://cloudflare-dns.com/dns-query").query(&[("name", url.trim_start_matches("https://")), ("type", "A")]).header("accept", "application/dns-json").timeout(Duration::from_secs(8)).send().await;
+        if let Ok(r) = r {
+            if r.json::<Value>().await.is_ok_and(|v| v["Answer"].as_array().is_some_and(|a| !a.is_empty())) {
+                return;
+            }
+        }
+    }
+}
+
 async fn publish(core: &Ctx) -> Result<()> {
     let bin = telegram::tunnel(core).await?;
     let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -179,8 +192,7 @@ async fn publish(core: &Ctx) -> Result<()> {
         while let Ok(Some(l)) = lines.next_line().await {
             let found = l.split_whitespace().find(|w| w.starts_with("https://") && w.ends_with(".trycloudflare.com"));
             if let Some(u) = found.filter(|_| core.remote.url().is_none()) {
-                // The address needs a few seconds before it resolves.
-                tokio::time::sleep(Duration::from_secs(6)).await;
+                known(core, u).await;
                 *core.remote.url.lock().unwrap() = Some(u.into());
                 core.emit("remote", json!({ "url": u }));
             }
@@ -236,5 +248,44 @@ mod tests {
         }
         let page = core.http.get(&base).send().await.unwrap();
         assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("web.telegram.org") && page.text().await.unwrap() == "<html>");
+    }
+
+    /// Through the real Cloudflare network. Give the folder of an installed cloudflared in CLOUDFLARED.
+    #[tokio::test]
+    #[ignore]
+    async fn real_tunnel() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
+        let apps = core.data.join("apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(std::env::var("CLOUDFLARED").unwrap(), apps.join("cloudflared")).unwrap();
+        core.secrets.set("telegram", "1:tok").unwrap();
+        for (k, v) in [("telegram", json!({ "enabled": true, "app": true })), ("_telegram_owner", json!({ "id": 7 })), ("_telegram_app", json!(true))] {
+            core.set_setting(k, &v).unwrap();
+        }
+        core.remote.assets(|p| std::fs::read(std::path::Path::new("../dist").join(p)).ok().map(|b| (b, "text/html".into())));
+        tokio::spawn(serve(core.clone()));
+        let url = loop {
+            if let Some(u) = core.remote.url() { break u }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        };
+        let get = |p: String, init: String| { let c = core.http.clone(); async move {
+            for _ in 0..15 {
+                if let Ok(r) = c.get(&p).header("x-telegram-init-data", &init).send().await { return (r.status().as_u16(), r.text().await.unwrap_or_default()) }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            (0, String::new())
+        } };
+        let page = get(url.clone(), String::new()).await;
+        assert!(page.1.contains("Velatura"), "{page:?}");
+        assert_eq!(get(format!("{url}/api/poll"), signed("1:other", 7, now())).await.0, 403);
+        assert_eq!(get(format!("{url}/api/poll"), signed("1:tok", 7, now())).await.0, 200);
+        let (wait, later) = (get(format!("{url}/api/poll?after={}", core.remote.events.lock().unwrap().0), signed("1:tok", 7, now())), async { tokio::time::sleep(Duration::from_secs(2)).await; core.emit("hello", json!(1)); });
+        let (r, _) = tokio::join!(wait, later);
+        assert!(r.1.contains("hello"), "{r:?}");
+        core.set_setting("_telegram_app", &json!(false)).unwrap();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(core.remote.url().is_none(), "the tunnel closes when it is no longer wanted");
     }
 }
