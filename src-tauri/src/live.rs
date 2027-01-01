@@ -72,6 +72,11 @@ pub async fn call(core: &Ctx, caller: &Caller) -> Result<()> {
 fn stranger(core: &Core, c: &Caller) -> String {
     let name = core.setting("user_name");
     let name = name.as_str().filter(|n| !n.is_empty()).unwrap_or("the person you work for");
+    if let Some(who) = &c.studio {
+        return format!("You are {who}, who runs a team of software agents in {name}'s studio, and you called {name} on the phone. Now: {}. Speak naturally and briefly, in {}.\n\
+            Say who you are, then why you call: {}\nLet {name} decide, ask one question at a time and repeat the decision in one sentence. You have no access to data or devices here; your team acts on the decision after the call. \
+            When the conversation is over, say goodbye and call end_call.", chrono::Local::now().format("%A %Y-%m-%d %H:%M"), if core.setting("language") == "it" { "Italian" } else { "the user's language" }, if c.purpose.is_empty() { "to report and ask what to do next." } else { &c.purpose });
+    }
     let task = if c.outgoing { format!("You called {} on behalf of {name}. Purpose of the call: {}\nGreet, say that you are an AI assistant calling for {name}, and pursue only this purpose.", c.who, if c.purpose.is_empty() { "ask how you can help." } else { &c.purpose }) }
         else { format!("You answer the phone for {name}, who is not on the line. The caller is {}. Greet, say that you are {name}'s AI assistant, help with general questions, and offer to take a message: who is calling, what it is about and how to reach them.", c.who) };
     format!("You are Lunaria, an AI assistant on a phone call. Now: {}. Speak naturally and briefly, in {} unless the other person speaks another language.\n{task}\n\

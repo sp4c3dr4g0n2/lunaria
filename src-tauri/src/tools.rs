@@ -184,6 +184,13 @@ pub fn specs(core: &Core, run: &Run) -> Vec<ToolSpec> {
 }
 
 /// Every tool with its group and base risk, for Settings and the Tools page.
+/// The named tools, and whatever this run has loaded from apps or plugins.
+pub fn generic(core: &Core, run: &Run, names: &[&str]) -> Vec<ToolSpec> {
+    let mut v: Vec<ToolSpec> = TOOLS.iter().filter(|t| names.contains(&t.name) || (t.group != "core" && run.active.contains(t.name))).filter(|t| !t.name.starts_with("file_")).map(|t| ToolSpec { name: t.name.into(), description: t.about.into(), schema: schema(t.params) }).collect();
+    v.extend(specs(core, run).into_iter().filter(|s| TOOLS.iter().all(|t| t.name != s.name)).take(40));
+    v
+}
+
 pub fn catalog(core: &Core) -> Vec<Value> {
     let mut v: Vec<Value> = TOOLS.iter().map(|t| json!({ "name": t.name, "group": t.group, "risk": t.risk.name(), "about": t.about, "origin": "built-in" })).collect();
     v.extend(plugins::specs(core).into_iter().map(|s| json!({ "risk": plugins::risk(core, &s.name).name(), "name": s.name, "group": "plugin", "about": s.description, "origin": "plugin" })));

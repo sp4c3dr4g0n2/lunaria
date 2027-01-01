@@ -30,6 +30,8 @@ pub mod web;
 pub mod whatsapp;
 pub mod work;
 pub mod remote;
+#[cfg(target_os = "linux")]
+pub mod studio;
 
 use serde_json::Value;
 use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder, Emitter, Manager};
@@ -40,6 +42,8 @@ pub fn background(core: &core::Ctx) {
     tokio::spawn(comms::poller(core.clone()));
     tokio::spawn(telegram::serve(core.clone()));
     tokio::spawn(remote::serve(core.clone()));
+    #[cfg(target_os = "linux")]
+    tokio::spawn(studio::serve(core.clone()));
     tokio::spawn(phone::serve(core.clone()));
     tokio::spawn(whatsapp::serve(core.clone()));
     let c = core.clone();

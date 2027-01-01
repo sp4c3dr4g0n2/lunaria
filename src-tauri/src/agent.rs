@@ -287,7 +287,7 @@ fn affects(core: &Core, tool: &str, args: &Value) -> Value {
 }
 
 /// 0 declined, 1 approved once, 2 approved for the rest of the run.
-async fn ask(core: &Core, run: &Run, tool: &str, args: &Value, risk: Risk) -> u8 {
+pub(crate) async fn ask(core: &Core, run: &Run, tool: &str, args: &Value, risk: Risk) -> u8 {
     let id = new_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
     let card = json!({ "id": id, "run": run.id, "tool": tool, "args": args, "affects": if crate::browser::is(tool) { crate::browser::affects(tool, args) } else { affects(core, tool, args) }, "risk": risk.name(), "tainted": run.tainted, "ts": now() });
@@ -301,10 +301,16 @@ async fn ask(core: &Core, run: &Run, tool: &str, args: &Value, risk: Risk) -> u8
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     };
-    let ok = tokio::select! { r = rx => r.unwrap_or(0), _ = expired => 0 };
-    core.approvals.lock().unwrap().remove(&id);
-    core.emit("approval_done", json!(id));
-    ok
+    // Also when the caller is dropped while it waits, the question must go away.
+    struct Done<'a>(&'a Core, String);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.approvals.lock().unwrap().remove(&self.1);
+            self.0.emit("approval_done", json!(self.1));
+        }
+    }
+    let _done = Done(core, id);
+    tokio::select! { r = rx => r.unwrap_or(0), _ = expired => 0 }
 }
 
 /// Tries each candidate model, retrying brief failures, until one answers.

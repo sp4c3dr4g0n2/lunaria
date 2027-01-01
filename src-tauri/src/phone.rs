@@ -16,9 +16,17 @@ pub struct Phone {
 }
 
 enum Order {
-    Dial { to: String, purpose: String, done: oneshot::Sender<Result<String, String>> },
+    Dial { to: String, purpose: String, studio: Option<Studio>, done: oneshot::Sender<Result<String, String>> },
     HangUp,
 }
+
+/// Someone from the user's studio app calls the user: who speaks, and where to send what was said.
+pub struct Studio {
+    pub name: String,
+    pub heard: oneshot::Sender<String>,
+}
+
+pub const BUSY: &str = "Another call is running.";
 
 /// What a voice session needs to know about the call it speaks in.
 pub struct Caller {
@@ -29,6 +37,9 @@ pub struct Caller {
     pub outgoing: bool,
     pub purpose: String,
     pub transcript: Mutex<String>,
+    /// Such a call reaches no data and no tools, also when the user answers: its purpose was written by another model.
+    pub studio: Option<String>,
+    heard: Mutex<Option<oneshot::Sender<String>>>,
 }
 
 // ---------------------------------------------------------------- messages
@@ -346,6 +357,9 @@ impl Station<'_> {
             let r = live::call(&core, &caller).await;
             let _ = over.send(id.clone()).await;
             let mut text = caller.transcript.lock().unwrap().trim().to_string();
+            if let Some(h) = caller.heard.lock().unwrap().take() {
+                let _ = h.send(text.clone());
+            }
             if let Err(e) = r {
                 text = format!("{text}\n\nThe voice stopped: {e:#}").trim().to_string();
             }
@@ -356,10 +370,11 @@ impl Station<'_> {
             }
         });
     }
-    async fn invite(&mut self, to: String, purpose: String, secure: bool, done: Option<oneshot::Sender<Result<String, String>>>) -> Result<()> {
+    async fn invite(&mut self, to: String, purpose: String, studio: Option<Studio>, secure: bool, done: Option<oneshot::Sender<Result<String, String>>>) -> Result<()> {
         let line = Line::open().await?;
-        let owner = owner(self.core).is_some_and(|o| o == to);
-        let caller = Arc::new(Caller { line: line.clone(), end: Default::default(), who: to.clone(), owner, outgoing: true, purpose, transcript: Default::default() });
+        let owner = studio.is_none() && owner(self.core).is_some_and(|o| o == to);
+        let (studio, heard) = studio.map_or((None, None), |s| (Some(s.name), Some(s.heard)));
+        let caller = Arc::new(Caller { line: line.clone(), end: Default::default(), who: to.clone(), owner, outgoing: true, purpose, transcript: Default::default(), studio, heard: Mutex::new(heard) });
         let (id, my_tag, me) = (tag(), new_id(), self.me());
         let q = Req { method: "INVITE", uri: format!("sip:{to}"), to: format!("<sip:{to}>"), from: format!("<{me}>;tag={my_tag}"), call: id.clone(), cseq: 1, extra: vec![self.contact(), "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, UPDATE, NOTIFY, MESSAGE".into()], body: line.offer(self.ip.rsplit_once(':').map_or("", |x| x.0), secure), tried: false, at: Instant::now() };
         *self.call = Some(Call { id, who: to, my_tag, their_tag: String::new(), contact: String::new(), route: vec![], cseq: 1, invite: None, sent: None, ringing: false, cancel: false, active: false, secure, again: None, confirm: String::new(), line, sound: None, caller, done, began: Instant::now(), alive: Instant::now(), asked: Instant::now(), gone: 0, warned: false, about: String::new() });
@@ -457,8 +472,10 @@ impl Station<'_> {
             // Some services know no encryption between phones.
             if c.secure && !c.cancel && [406, 415, 488].contains(&r.code) {
                 let (to, purpose, done) = (c.who.clone(), c.caller.purpose.clone(), c.done.take());
+                let heard = c.caller.heard.lock().unwrap().take();
+                let studio = c.caller.studio.clone().zip(heard).map(|(name, heard)| Studio { name, heard });
                 self.finish("");
-                return self.invite(to, purpose, false, done).await;
+                return self.invite(to, purpose, studio, false, done).await;
             }
             let why = match r.code { 486 | 600 | 603 => "They are busy or declined the call.".into(), 404 | 604 => "This address does not exist.".into(), 408 | 410 | 480 => "Their phone cannot be reached.".into(), 487 => "Nobody answered.".into(), n => format!("The call failed ({n} {}).", clip(&r.reason, 80)) };
             self.finish(&why);
@@ -537,7 +554,7 @@ impl Station<'_> {
         };
         let my_tag = new_id();
         self.reply(&q, 180, "Ringing", &my_tag).await?;
-        let caller = Arc::new(Caller { line: line.clone(), end: Default::default(), owner: owner(self.core).is_some_and(|o| o == who), who: who.clone(), outgoing: false, purpose: String::new(), transcript: Default::default() });
+        let caller = Arc::new(Caller { line: line.clone(), end: Default::default(), owner: owner(self.core).is_some_and(|o| o == who), who: who.clone(), outgoing: false, purpose: String::new(), transcript: Default::default(), studio: None, heard: Default::default() });
         let ok = self.reply_text(&q, 200, "OK", &my_tag, &sdp);
         let contact = Some(person(q.one("contact")).0).filter(|u| !u.is_empty()).unwrap_or(uri);
         let about = about(&q);
@@ -695,9 +712,9 @@ async fn connect(core: &Ctx, s: &Value, call: &mut Option<Call>, over: &mpsc::Se
             Some(id) = ended.recv() => if st.call.as_ref().is_some_and(|c| c.id == id) { st.hang_up().await? },
             Some(o) = ordered.recv() => match o {
                 Order::HangUp => st.hang_up().await?,
-                Order::Dial { done, .. } if st.call.is_some() => { let _ = done.send(Err("Another call is running.".into())); }
+                Order::Dial { done, .. } if st.call.is_some() => { let _ = done.send(Err(BUSY.into())); }
                 Order::Dial { done, .. } if st.renew.is_none() => { let _ = done.send(Err("The phone is still connecting. Try again in a moment.".into())); }
-                Order::Dial { to, purpose, done } => st.invite(to, purpose, true, Some(done)).await?,
+                Order::Dial { to, purpose, studio, done } => st.invite(to, purpose, studio, true, Some(done)).await?,
             }
         }
     }
@@ -710,8 +727,20 @@ fn orders(core: &Core) -> Result<mpsc::Sender<Order>> {
     })
 }
 
+/// Calls the user, and nobody else, for someone in their studio app. Returns what was said once the call is over.
+pub async fn call_owner(core: &Core, name: &str, purpose: &str) -> Result<String> {
+    let to = owner(core).context("the user has not set their own SIP address in Settings, Channels")?;
+    let (heard, said) = oneshot::channel();
+    ring(core, &to, purpose, Some(Studio { name: name.into(), heard })).await?;
+    said.await.ok().context("the call was lost")
+}
+
 /// Calls someone. Returns when they answer, decline or do not react.
 pub async fn dial(core: &Core, to: &str, purpose: &str) -> Result<String> {
+    ring(core, to, purpose, None).await
+}
+
+async fn ring(core: &Core, to: &str, purpose: &str, studio: Option<Studio>) -> Result<String> {
     let s = core.setting("sip");
     let domain = s["address"].as_str().and_then(|a| a.split_once('@')).map_or("sip.linphone.org", |a| a.1);
     let to = address(to, domain).with_context(|| format!("'{to}' is not a valid SIP address or number"))?;
@@ -719,7 +748,7 @@ pub async fn dial(core: &Core, to: &str, purpose: &str) -> Result<String> {
         bail!("calls need a Google Gemini key for the voice");
     }
     let (done, answer) = oneshot::channel();
-    orders(core)?.send(Order::Dial { to, purpose: purpose.into(), done }).await.ok().context("the phone is not connected")?;
+    orders(core)?.send(Order::Dial { to, purpose: purpose.into(), studio, done }).await.ok().context("the phone is not connected")?;
     match answer.await {
         Ok(Ok(t)) => Ok(t),
         Ok(Err(e)) => bail!("{e}"),
@@ -854,5 +883,27 @@ mod tests {
         assert_eq!(next!().method, "ACK");
         assert!(call.await.unwrap().unwrap_err().to_string().contains("busy"));
         assert!(status(&core)["call"].is_null() && status(&core)["state"]["ok"] == true);
+
+        // The studio calls the user: no tools in such a call, and what was said comes back, also after the retry without encryption.
+        let c = core.clone();
+        let call = tokio::spawn(async move { call_owner(&c, "HR di stanza 02", "scegliere il colore").await });
+        let m = next!();
+        assert!(m.method == "INVITE" && m.one("to").contains("boss@"));
+        say!("{}", back(&m, "488 Not Acceptable Here", ""));
+        assert_eq!(next!().method, "ACK");
+        let m = next!();
+        let line = Line::open().await.unwrap();
+        let sdp = line.answer(&m.body, "127.0.0.1").unwrap();
+        say!("SIP/2.0 200 OK\r\nVia: {}\r\nFrom: {}\r\nTo: {};tag=b\r\nCall-ID: {}\r\nCSeq: {}\r\nContact: <sip:boss@127.0.0.1>\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}", m.one("via"), m.one("from"), m.one("to"), m.one("call-id"), m.one("cseq"), sdp.len());
+        assert_eq!(next!().method, "ACK");
+        let sound = line.run();
+        let s = setup.recv().await.unwrap();
+        assert!(s.contains("HR di stanza 02") && s.contains("scegliere il colore") && s.contains("end_call") && !s.contains("ask_lunaria"), "{s}");
+        let bye = next!();
+        assert_eq!(bye.method, "BYE");
+        say!("{}", back(&bye, "200 OK", ""));
+        let said = call.await.unwrap().unwrap();
+        assert!(said.contains("Sono Anna") && said.contains("Pronto"), "{said}");
+        sound.abort();
     }
 }
