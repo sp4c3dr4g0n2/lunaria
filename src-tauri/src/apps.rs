@@ -227,7 +227,14 @@ fn desktop_file(id: &str) -> Option<PathBuf> {
     Some(dirs::data_dir()?.join("applications").join(format!("velatura-{id}.desktop")))
 }
 
-/// Puts an installed app with a window into the system's application menu.
+/// Whether the applications in these data folders already include one with this name.
+fn in_menu(title: &str, data: &str) -> bool {
+    let line = format!("Name={title}");
+    data.split(':').filter_map(|d| std::fs::read_dir(Path::new(d).join("applications")).ok()).flatten().flatten()
+        .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case(&line))))
+}
+
+/// Puts an installed app with a window into the system's application menu, unless the system has its own copy.
 fn shortcut(core: &Core, x: &App) {
     if !cfg!(target_os = "linux") {
         return;
@@ -240,6 +247,11 @@ fn shortcut(core: &Core, x: &App) {
     let mut title = x.id.to_string();
     title[..1].make_ascii_uppercase();
     let title = title.replace("craft", "Craft");
+    let data = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    if in_menu(&title, &data) {
+        let _ = std::fs::remove_file(file);
+        return;
+    }
     let _ = std::fs::create_dir_all(file.parent().unwrap());
     let _ = std::fs::write(file, format!("[Desktop Entry]\nType=Application\nName={title}\nComment={}\nExec=\"{gui}\" %F\nIcon={}\nCategories=Graphics;\n", x.about, icon.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
 }
@@ -291,6 +303,17 @@ pub fn installed(core: &Core, agent_only: bool) -> Vec<&'static App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sees_an_app_the_system_already_has() {
+        let d = std::env::temp_dir().join(format!("lunaria-menu-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("applications")).unwrap();
+        std::fs::write(d.join("applications/x.desktop"), "[Desktop Entry]\nName=PdfCraft\n").unwrap();
+        let data = format!("/nonexistent:{}", d.display());
+        assert!(in_menu("Pdfcraft", &data));
+        assert!(!in_menu("Pdf", &data));
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     #[test]
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
