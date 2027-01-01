@@ -289,7 +289,7 @@ const it: Record<string, string> = {
   "What for": "Per cosa",
   "Record money of an automatic business. An expense is reserved before paying and refused when the business has not earned enough. Income counts after the user confirms it.": "Registra i soldi di un business automatico. Una spesa va riservata prima di pagare ed è rifiutata se il business non ha guadagnato abbastanza.",
   "Open its browser": "Apri il suo browser",
-  "Businesses share a separate browser, without your cards and sign-ins. Your Firefox is blocked for them. Sign in here to accounts made for a business.": "I business usano un browser separato, senza le tue carte e i tuoi accessi. Il tuo Firefox per loro è bloccato. Accedi qui agli account creati per un business.",
+  "Businesses share a separate browser, without your cards and sign-ins. Your Firefox is not one of their tools. Sign in here to accounts made for a business.": "I business usano un browser separato, senza le tue carte e i tuoi accessi. Il tuo Firefox non è tra i loro strumenti. Accedi qui agli account creati per un business.",
   "Findings": "Risultati",
   "No research recorded yet.": "Nessuna ricerca ancora registrata.",
   "Verified quote": "Citazione verificata",

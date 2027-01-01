@@ -112,7 +112,7 @@ function Detail({ id, back }: { id: number; back: () => void }) {
               <Toggle on={!!b.auto} disabled={busy} label="Fully automatic" onChange={(on) => run(() => call("business_auto", { id, on }))} />
             </Line>
             <button onClick={() => run(() => call("business_browser"))}>Open its browser</button>
-            <p className="muted">Businesses share a separate browser, without your cards and sign-ins. Your Firefox is blocked for them. Sign in here to accounts made for a business.</p>
+            <p className="muted">Businesses share a separate browser, without your cards and sign-ins. Your Firefox is not one of their tools. Sign in here to accounts made for a business.</p>
             {!!b.auto && ["paused", "closed"].includes(b.status) && <p className="muted">Nothing happens while the status is paused or closed.</p>}
             {!!b.auto && !b.busy && b.auto_next * 1000 > Date.now() && <small className="muted">The last step failed. Next try: {when(b.auto_next)}</small>}
           </section>
