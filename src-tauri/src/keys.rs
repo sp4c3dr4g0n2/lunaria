@@ -107,7 +107,7 @@ fn search(home: &Path, vars: impl Iterator<Item = (String, String)>) -> Vec<Foun
     walk(home, 5, &mut files, &mut seen);
     for p in files {
         if let Ok(t) = std::fs::read_to_string(&p) {
-            read(&t, &format!("~/{}", p.strip_prefix(home).unwrap_or(&p).display()), &mut out);
+            read(&t, &format!("~/{}", p.strip_prefix(home).unwrap_or(&p).display()).replace('\\', "/"), &mut out);
         }
     }
     let mut v: Vec<Found> = out.into_values().collect();

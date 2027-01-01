@@ -175,7 +175,8 @@ pub fn specs(core: &Core, run: &Run) -> Vec<ToolSpec> {
     if !run.only.is_empty() {
         return TOOLS.iter().filter(|t| run.only.contains(&t.name) && denied[t.name] != "deny").map(|t| ToolSpec { name: t.name.into(), description: t.about.into(), schema: schema(t.params) }).collect();
     }
-    let mut v: Vec<ToolSpec> = TOOLS.iter().filter(|t| t.group == "core" || run.active.contains(t.name)).map(|t| ToolSpec { name: t.name.into(), description: t.about.into(), schema: schema(t.params) }).collect();
+    let apps = !apps::installed(core, true).is_empty();
+    let mut v: Vec<ToolSpec> = TOOLS.iter().filter(|t| t.group == "core" || run.active.contains(t.name) || (t.name == "app_tools" && apps)).map(|t| ToolSpec { name: t.name.into(), description: t.about.into(), schema: schema(t.params) }).collect();
     v.extend(plugins::specs(core).into_iter().chain(core.mcp.specs()).filter(|s| run.active.contains(&s.name)));
     v.retain(|s| denied[&s.name] != "deny");
     v
@@ -200,6 +201,10 @@ fn find(core: &Core, run: &mut Run, query: &str) -> String {
     }).collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0));
     hits.truncate(12);
+    // People and models ask for an app by its name.
+    if let Some(app) = apps::installed(core, true).into_iter().find(|x| words.contains(&x.id)) {
+        return format!("{} is an installed app. Call app_tools with app \"{}\" to load its tools.", app.id, app.id);
+    }
     if hits.is_empty() {
         let mut groups: Vec<&str> = TOOLS.iter().map(|t| t.group).filter(|g| *g != "core").collect();
         groups.dedup();
@@ -400,5 +405,10 @@ mod tests {
         let before = specs(&core, &run).len();
         find(&core, &mut run, "send an email");
         assert!(run.active.contains("comms_send") && specs(&core, &run).len() > before);
+        assert!(!specs(&core, &run).iter().any(|t| t.name == "app_tools"));
+        std::fs::create_dir_all(core.data.join("apps/gridcraft")).unwrap();
+        std::fs::write(core.data.join("apps/gridcraft/installed.json"), r#"{"mcp":true}"#).unwrap();
+        assert!(specs(&core, &run).iter().any(|t| t.name == "app_tools"));
+        assert!(find(&core, &mut run, "GridCraft").contains("app_tools"));
     }
 }

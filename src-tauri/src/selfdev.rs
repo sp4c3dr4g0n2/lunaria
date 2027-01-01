@@ -213,6 +213,7 @@ mod tests {
     use super::*;
     use crate::secrets::Secrets;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn worktree_merge_and_rollback() {
         let d = tempfile::tempdir().unwrap();
@@ -261,6 +262,7 @@ mod tests {
 
     /// The whole cycle with the real checks. Give a clone with node_modules in VELATURA_CLONE; takes minutes.
     #[tokio::test]
+    #[cfg(unix)]
     #[ignore]
     async fn real_checks_on_a_clone() {
         let d = tempfile::tempdir().unwrap();
