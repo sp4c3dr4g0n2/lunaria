@@ -71,6 +71,10 @@ async fn answer(core: &Ctx, run: &mut Run, q: &Value) -> Result<Value> {
             let v: Vec<Value> = tools::generic(core, run, &GENERIC).into_iter().filter(|t| !CLOSED.contains(&t.name.as_str()) && denied[&t.name] != "deny").map(|t| json!({ "name": t.name, "description": t.description, "schema": t.schema })).collect();
             Ok(json!({ "tools": v }))
         }
+        "report" => {
+            crate::office::report(core, s("room"), s("who"), s("kind"), s("text"))?;
+            Ok(json!({ "text": "ok" }))
+        }
         // The user asked to be called by the heads of a room. Only the user's own address, never one from a request.
         "call" => {
             let role = match s("who") { "hr" => "HR", "capo" => "il Capo", _ => bail!("only HR and the boss may call the user") };

@@ -1,5 +1,5 @@
 //! The user's private line to the assistant on Telegram. Exactly one account, paired with a secret link, may use it.
-use crate::{agent, apps, blackbox, comms::{self, telegram as api}, core::{clip, Core, Ctx}, desktop, phone, providers};
+use crate::{agent, apps, blackbox, comms::{self, telegram as api}, core::{clip, Core, Ctx}, desktop, office, phone, providers};
 use anyhow::{bail, Context, Result};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -85,8 +85,9 @@ async fn poll(core: &Ctx) -> Result<()> {
 }
 
 /// What the bot understands: English name, Italian name, and the description in both. Both names always work.
-const COMMANDS: [(&str, &str, &str, &str); 7] = [
+const COMMANDS: [(&str, &str, &str, &str); 8] = [
     ("app", "app", "Open the full app", "Apri l'app completa"),
+    ("office", "ufficio", "The Office: cameras, HR and the boss", "The Office: telecamere, HR e Capo"),
     ("call", "chiama", "Get a call from Lunaria", "Fatti chiamare da Lunaria"),
     ("hangup", "riaggancia", "End the running call", "Chiudi la chiamata in corso"),
     ("screens", "schermate", "Pictures of your monitors", "Fotografa i monitor adesso"),
@@ -100,9 +101,57 @@ async fn menu(core: &Core) {
     let _ = api(core, "setMyCommands", json!({ "commands": [] })).await;
     if let Some(chat) = owner(core) {
         let it = italian(core);
-        let list: Vec<Value> = COMMANDS.iter().map(|c| json!({ "command": if it { c.1 } else { c.0 }, "description": if it { c.3 } else { c.2 } })).collect();
+        let mut list: Vec<Value> = COMMANDS.iter().map(|c| json!({ "command": if it { c.1 } else { c.0 }, "description": if it { c.3 } else { c.2 } })).collect();
+        // Telegram shows at most 100.
+        list.extend(core.setting(office::ROOMS).as_array().into_iter().flatten().take(60).map(|r| json!({ "command": format!("briefing{}", r[0]), "description": clip(&format!("Briefing: {}", r[1].as_str().filter(|n| !n.is_empty()).unwrap_or("-")), 200) })));
         let _ = api(core, "setMyCommands", json!({ "scope": { "type": "chat", "chat_id": chat }, "commands": list })).await;
     }
+}
+
+/// Everything about The Office. No walking around and no single agents: cameras, and the two who run a room.
+async fn at_office(core: &Ctx, chat: i64, what: &str, room: u64, who: &str) -> Result<()> {
+    let it = italian(core);
+    let b = |en: &str, ital: &str, what: &str, room: u64, who: &str| json!({ "text": if it { ital } else { en }, "callback_data": format!("office:{what}:{room}:{who}") });
+    match what {
+        "brief" => {
+            let _ = api(core, "sendChatAction", json!({ "chat_id": chat, "action": "typing" })).await;
+            let t = office::brief(room, who).await?;
+            api(core, "sendMessage", json!({ "chat_id": chat, "text": clip(&t, 4000), "reply_markup": { "inline_keyboard": [[b("Camera", "Telecamera", "cam", room, "hr"), b("Call me", "Chiamami", "call", room, who)]] } })).await?;
+        }
+        "cam" => {
+            let rooms = office::rooms().await?;
+            let r = rooms.as_array().into_iter().flatten().find(|r| r["n"] == room).context("there is no such room")?;
+            api(core, "sendMessage", json!({ "chat_id": chat, "text": clip(&office::camera(r, it), 4000), "reply_markup": { "inline_keyboard": [
+                [b("Refresh", "Aggiorna", "cam", room, "hr"), b("Briefing", "Briefing", "brief", room, "hr")],
+                [b("Write to HR", "Scrivi a HR", "write", room, "hr"), b("Write to the boss", "Scrivi al Capo", "write", room, "boss")],
+                [b("Order HR", "Ordina a HR", "order", room, "hr"), b("Order the boss", "Ordina al Capo", "order", room, "boss")],
+                [b("HR calls me", "Chiamami HR", "call", room, "hr"), b("The boss calls me", "Chiamami il Capo", "call", room, "boss")]] } })).await?;
+        }
+        // The answer to this message is delivered: its first line says to whom.
+        "write" | "order" => {
+            let t = format!("{} {} {room}\n{}", if what == "order" { "📌" } else { "💬" }, if who == "hr" { "HR" } else { "BOSS" }, match (what, it) { ("order", true) => "Rispondi a questo messaggio: lo decidono insieme e cambiano la squadra.", ("order", _) => "Reply to this message: they decide together and change the team.", (_, true) => "Rispondi a questo messaggio: parli solo con questa persona.", _ => "Reply to this message: you talk to this person only." });
+            api(core, "sendMessage", json!({ "chat_id": chat, "text": t, "reply_markup": { "force_reply": true } })).await?;
+        }
+        "call" => {
+            say(core, chat, if it { "Ti faccio chiamare: prepara il briefing e squilla fra poco." } else { "The call comes in a moment, with a briefing." }).await?;
+            office::call(core, room, who).await?;
+        }
+        _ => {
+            let rooms = office::rooms().await?;
+            let used: Vec<&Value> = rooms.as_array().into_iter().flatten().filter(|r| r["used"] == true).collect();
+            let rows: Vec<Value> = used.iter().map(|r| { let n = r["n"].as_u64().unwrap_or(0); json!([{ "text": format!("📷 {n}  {}", clip(r["name"].as_str().unwrap_or(""), 28)), "callback_data": format!("office:cam:{n}:hr") }, { "text": "Briefing", "callback_data": format!("office:brief:{n}:hr") }]) }).collect();
+            api(core, "sendMessage", json!({ "chat_id": chat, "text": if used.is_empty() { if it { "Nessuna stanza in uso." } else { "No room is in use." } } else { "The Office" }, "reply_markup": { "inline_keyboard": rows } })).await?;
+        }
+    }
+    Ok(())
+}
+
+/// The person a reply is meant for: whether it is an order, who, and the room.
+fn addressed(m: &Value) -> Option<(bool, &'static str, u64)> {
+    let r = &m["reply_to_message"];
+    let mut w = r["text"].as_str().filter(|_| r["from"]["is_bot"] == true)?.lines().next()?.split(' ');
+    let order = match w.next()? { "📌" => true, "💬" => false, _ => return None };
+    Some((order, match w.next()? { "HR" => "hr", "BOSS" => "boss", _ => return None }, w.next()?.parse().ok()?))
 }
 
 /// Carries out a command and returns the answer.
@@ -189,7 +238,30 @@ async fn update(core: &Ctx, u: &Value) -> Result<()> {
         // Strangers reach the inbox, never the assistant.
         return comms::telegram_incoming(core, m).await.map(|_| ());
     }
+    if let Some((order, who, room)) = addressed(m) {
+        let (core, m) = (core.clone(), m.clone());
+        tokio::spawn(async move {
+            let r = async {
+                let mut text = text;
+                if m["voice"].is_object() {
+                    for f in comms::telegram_files(&core, &m).await { text = hear(&core, Path::new(f["path"].as_str().context("the voice message could not be downloaded")?)).await?; }
+                }
+                if text.trim().is_empty() { bail!("nothing to read in this message"); }
+                if order { office::order(room, who, &text).await.map(|t| if italian(&core) && room > 0 { "HR e il Capo stanno decidendo: la squadra cambia fra qualche minuto.".into() } else { t }) } else { office::ask(room, who, &text).await }
+            }.await;
+            let _ = say(&core, chat, &r.unwrap_or_else(|e| format!("⚠️ {e:#}"))).await;
+        });
+        return Ok(());
+    }
     let word = text.strip_prefix('/').map(|t| t.split(['@', ' ']).next().unwrap_or("").to_lowercase());
+    let briefing = word.as_deref().and_then(|w| w.strip_prefix("briefing")).and_then(|n| n.parse::<u64>().ok());
+    if briefing.is_some() || matches!(word.as_deref(), Some("office" | "ufficio")) {
+        let (core, who) = (core.clone(), if text.to_lowercase().contains("capo") || text.contains("boss") { "boss" } else { "hr" });
+        tokio::spawn(async move {
+            if let Err(e) = at_office(&core, chat, if briefing.is_some() { "brief" } else { "" }, briefing.unwrap_or(0), who).await { let _ = say(&core, chat, &format!("⚠️ {e:#}")).await; }
+        });
+        return Ok(());
+    }
     let known = word.as_deref().and_then(|w| if w == "start" { Some("app") } else { COMMANDS.iter().find(|c| c.0 == w || c.1 == w).map(|c| c.0) });
     match known {
         Some("app") => {
@@ -272,6 +344,15 @@ async fn decided(core: &Ctx, q: &Value) -> Result<()> {
     if owner(core) != Some(from) {
         return Ok(());
     }
+    if let Some(d) = data.strip_prefix("office:") {
+        let p: Vec<String> = d.split(':').map(String::from).collect();
+        let _ = api(core, "answerCallbackQuery", json!({ "callback_query_id": q["id"] })).await;
+        if let (Some(chat), [what, room, who]) = (q["message"]["chat"]["id"].as_i64(), &p[..]) {
+            let (core, what, room, who) = (core.clone(), what.clone(), room.parse().unwrap_or(0), who.clone());
+            tokio::spawn(async move { if let Err(e) = at_office(&core, chat, &what, room, &who).await { let _ = say(&core, chat, &format!("⚠️ {e:#}")).await; } });
+        }
+        return Ok(());
+    }
     let (id, n) = data.split_once(':').unwrap_or((data, "0"));
     let n = n.parse::<u8>().unwrap_or(0).min(2);
     let open = core.approvals.lock().unwrap().remove(id);
@@ -311,6 +392,7 @@ async fn forward(core: Ctx) {
                 api(&core, "sendMessage", json!({ "chat_id": chat, "text": text, "reply_markup": { "inline_keyboard": [[b(if it { "Consenti una volta" } else { "Allow once" }, 1), b(if it { "Non consentire" } else { "Don't allow" }, 0)]] } })).await.map(|_| ())
             }
             Some("notify") if cfg["notify"] != false && d["title"] != "Approval needed" => say(&core, chat, &format!("{}\n{}", d["title"].as_str().unwrap_or(""), d["body"].as_str().unwrap_or(""))).await,
+            Some("office_rooms") => { menu(&core).await; Ok(()) }
             Some("remote") => match d["url"].as_str() {
                 Some(url) => {
                     if !told {
@@ -343,6 +425,14 @@ mod tests {
     use super::*;
     use crate::{core::{new_id, now}, secrets::Secrets};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn replies_reach_the_right_person() {
+        let m = |t: &str, bot: bool| json!({ "reply_to_message": { "text": t, "from": { "is_bot": bot } } });
+        assert_eq!(addressed(&m("💬 BOSS 12\nx", true)), Some((false, "boss", 12)));
+        assert_eq!(addressed(&m("📌 HR 0\nx", true)), Some((true, "hr", 0)));
+        assert!(addressed(&m("📌 HR 0", false)).is_none() && addressed(&m("ciao HR 0", true)).is_none() && addressed(&json!({})).is_none());
+    }
 
     #[tokio::test]
     async fn only_the_paired_owner_is_obeyed() {

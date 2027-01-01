@@ -1,4 +1,4 @@
-import { LayoutGrid, AlarmClock, AudioLines, Brain, BriefcaseBusiness, CalendarDays, ChartNoAxesCombined, Folder, ListChecks, type LucideIcon, Mail, MessageCircle, PanelLeft, PanelsTopLeft, Settings as Gear, ShieldAlert, Wrench } from "lucide-react";
+import { Building2, LayoutGrid, AlarmClock, AudioLines, Brain, BriefcaseBusiness, CalendarDays, ChartNoAxesCombined, Folder, ListChecks, type LucideIcon, Mail, MessageCircle, PanelLeft, PanelsTopLeft, Settings as Gear, ShieldAlert, Wrench } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { call, type Row, useEvent } from "./api";
 import { type App as Ctx, AppContext, useAction } from "./ui";
@@ -13,6 +13,7 @@ import Communications from "./views/Communications";
 import Dashboards from "./views/Dashboards";
 import Files from "./views/Files";
 import Memory from "./views/Memory";
+import Office from "./views/Office";
 import Onboarding from "./views/Onboarding";
 import Settings from "./views/Settings";
 import Tasks from "./views/Tasks";
@@ -25,6 +26,7 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
   communications: ["Communications", Mail, Communications],
   calendar: ["Calendar", CalendarDays, Calendar],
   tasks: ["Tasks", ListChecks, Tasks],
+  office: ["The Office", Building2, Office],
   files: ["Files", Folder, Files],
   business: ["Business", BriefcaseBusiness, Business],
   dashboards: ["Dashboards", ChartNoAxesCombined, Dashboards],

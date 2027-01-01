@@ -16,6 +16,7 @@ pub mod line;
 pub mod live;
 pub mod browser;
 pub mod mcp;
+pub mod office;
 pub mod phone;
 pub mod plugins;
 pub mod policy;
@@ -44,6 +45,7 @@ pub fn background(core: &core::Ctx) {
     tokio::spawn(remote::serve(core.clone()));
     #[cfg(target_os = "linux")]
     tokio::spawn(studio::serve(core.clone()));
+    tokio::spawn(office::watch(core.clone()));
     tokio::spawn(phone::serve(core.clone()));
     tokio::spawn(whatsapp::serve(core.clone()));
     let c = core.clone();

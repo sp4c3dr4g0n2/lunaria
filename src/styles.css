@@ -326,3 +326,9 @@ summary svg { flex: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
 .qr { display: block; width: 240px; max-width: 100%; border-radius: 12px; }
+
+/* The Office */
+.cubes { display: inline-grid; grid-template-columns: repeat(4, 9px); gap: 2px; flex: none; } .cubes i { height: 9px; background: #15181d; box-shadow: 0 0 0 1px var(--line); }
+.office-agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 16px; } .office-agents li { display: flex; align-items: center; gap: 10px; min-width: 0; } .office-agents span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-empty { flex-wrap: wrap; margin-bottom: 16px; } .office-said { white-space: pre-wrap; margin-bottom: 16px; max-width: 70ch; } .page .card h2:not(:first-child) { margin-top: 24px; }
+.item[aria-pressed="true"] { background: var(--press); } .item > span > small { display: block; }

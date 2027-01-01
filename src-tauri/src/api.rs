@@ -1,5 +1,5 @@
 //! The single entry point for the interface. Everything here is done by the user, so no approval is asked.
-use crate::{agent, apps, artcraft, automations, blackbox, business, comms, core::{now, Ctx}, dashboards, desktop, files, keys, live, phone, plugins, providers, rag, sandbox, selfdev, telegram, tools, whatsapp, work};
+use crate::{agent, apps, artcraft, automations, blackbox, business, comms, core::{now, Ctx}, dashboards, desktop, files, keys, live, office, phone, plugins, providers, rag, sandbox, selfdev, telegram, tools, whatsapp, work};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -278,6 +278,22 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
         }
         "live_start" => live::start(core, a["with_history"] == true).map(|_| Value::Null),
         "live_stop" => { live::stop(core); Ok(Value::Null) }
+        // ---- The Office
+        "office" => office::view(core).await,
+        "office_brief" => text(office::brief(a["room"].as_u64().context("room is missing")?, s("who")).await),
+        "office_ask" => text(office::ask(a["room"].as_u64().context("room is missing")?, s("who"), s("text")).await),
+        "office_order" => text(office::order(a["room"].as_u64().context("room is missing")?, s("who"), s("text")).await),
+        "office_key" => {
+            let room = a["room"].as_u64().context("room is missing")?;
+            office::key(room, s("service"), s("value").trim()).await?;
+            core.audit("user", "credential", "write", if s("value").trim().is_empty() { "removed" } else { "stored" }, &format!("office room {room}, {}", s("service")));
+            Ok(Value::Null)
+        }
+        "office_call" => {
+            let (core, room, who) = (core.clone(), a["room"].as_u64().context("room is missing")?, s("who").to_string());
+            tokio::spawn(async move { if let Err(e) = office::call(&core, room, &who).await { core.notify("The Office", &format!("{e:#}")); } });
+            Ok(Value::Null)
+        }
         _ => bail!("unknown command {cmd}"),
     }
 }
