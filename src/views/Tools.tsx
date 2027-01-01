@@ -33,7 +33,7 @@ function Catalog() {
   const rows = data?.filter((t) => `${t.name} ${t.about} ${t.group}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <>
-      <div className="search"><Search size={17} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tools" aria-label="Search tools" /></div>
+      <div className="search"><Search size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tools" aria-label="Search tools" /></div>
       <ul className="rows">
         {rows?.map((t) => (
           <li key={t.name} className="row">
@@ -111,7 +111,7 @@ function Plugins() {
   const [wish, setWish] = useState("");
   return (
     <>
-      <form className="search" onSubmit={(e) => { e.preventDefault(); if (wish.trim()) ask(`Create a new tool with plugin_create: ${wish}. Test it, then show me how to use it.`); }}><Plug size={17} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a tool and Lunaria writes, tests and installs it" aria-label="Describe a new tool" /></form>
+      <form className="search" onSubmit={(e) => { e.preventDefault(); if (wish.trim()) ask(`Create a new tool with plugin_create: ${wish}. Test it, then show me how to use it.`); }}><Plug size={16} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a tool and Lunaria writes, tests and installs it" aria-label="Describe a new tool" /></form>
       {!state.sandbox && <p className="error">Plugins need the bubblewrap package, which isolates them from your files.</p>}
       {data && !data.length && <Empty title="No plugins yet">Plugins are small scripts that run in a sandbox. If one is changed outside the app, it is switched off.</Empty>}
       <ul className="rows">{data?.map((p) => <li key={p.name} className="row"><div className="item"><span><b>{label(p.name)}</b><small className="muted">{p.error ?? p.about}{p.network && ". Uses the internet."}</small></span></div><Toggle label={`${p.name} on`} on={p.enabled} disabled={!!p.error} onChange={(on) => run(() => call("plugin_enable", { name: p.name, on }))} /></li>)}</ul>

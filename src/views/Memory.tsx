@@ -13,10 +13,10 @@ export default function Memory() {
   return (
     <Page title="Memory" about="What Lunaria remembers about you and your work. It is stored only on this computer.">
       <form className="search" onSubmit={(e) => { e.preventDefault(); if (text.trim()) run(() => call("memory_save", { content: text, kind }), "Remembered.").then((r) => r && setText("")); }}>
-        <Plus size={17} /><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Teach Lunaria something" aria-label="New memory" disabled={busy} />
+        <Plus size={16} /><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Teach Lunaria something" aria-label="New memory" disabled={busy} />
         <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>{["fact", "preference", "decision", "person"].map((k) => <option key={k} value={k}>{k.replace(/^./, (c) => c.toUpperCase())}</option>)}</select>
       </form>
-      <div className="search"><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memories" aria-label="Search memories" /></div>
+      <div className="search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search memories" aria-label="Search memories" /></div>
       {error && <p className="error">{error}</p>}
       {data && !data.length && <Empty icon={<Brain size={28} />} title={query ? "Nothing found" : "No memories yet"}>{!query && "Lunaria saves lasting facts and preferences as you talk."}</Empty>}
       <ul className="rows">

@@ -3,9 +3,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { call, type Row, useData, useEvent } from "../api";
 import { DeleteButton, Empty, Field, Modal, Line, Page, remove, Status, submit, Text, Toggle, useAction, useApp } from "../ui";
 import { label, number, timeline, when } from "../util";
+import { lang } from "../t";
 import { Steps, Working } from "./Assistant";
 
-const euro = (cents: number) => (cents / 100).toLocaleString(undefined, { style: "currency", currency: "EUR" });
+const euro = (cents: number) => (cents / 100).toLocaleString(lang === "it" ? "it" : undefined, { style: "currency", currency: "EUR" });
 const STATUS = ["idea", "validating", "building", "active", "paused", "closed"];
 /** Runs that work on this business: its own conversation, and the steps Lunaria takes. */
 const jobs = (running: Row[], id: number) => running.filter((r) => r.conv === `business-${id}` || r.conv.startsWith(`run:business-${id}-`));
@@ -20,7 +21,7 @@ export default function Business() {
   const [run, busy] = useAction();
   if (id) return <Detail id={id} back={() => setId(undefined)} />;
   return (
-    <Page title="Business" about="Find an idea, check it against evidence, then plan and run it." actions={<><button onClick={() => setAdd(true)}>Add my own</button><button className="primary" onClick={() => setIdea(true)}><Dices size={17} /> Random generate business</button></>}>
+    <Page title="Business" about="Find an idea, check it against evidence, then plan and run it." actions={<><button onClick={() => setAdd(true)}>Add my own</button><button className="primary" onClick={() => setIdea(true)}><Dices size={16} /> Random generate business</button></>}>
       {error && <p className="error">{error}</p>}
       {data && !data.length && <Empty icon={<BriefcaseBusiness size={28} />} title="No businesses yet">Generate one and Lunaria researches the market, competitors, suppliers and costs, then writes the plan, the website and the roadmap.</Empty>}
       <ul className="tiles">
@@ -129,7 +130,7 @@ function Detail({ id, back }: { id: number; back: () => void }) {
           </section>
           {!b.built && <section className="card">
             <h2>Plan</h2>
-            <ol className="stages">{b.stages.map((s: Row, i: number) => <li key={s.title} className={s.done ? "muted" : ""}>{s.done ? <Check size={15} aria-label="Done" /> : b.busy && i === next ? <LoaderCircle size={15} className="spin" aria-label="Working" /> : <Circle size={15} aria-label="To do" />}{s.title}</li>)}</ol>
+            <ol className="stages">{b.stages.map((s: Row, i: number) => <li key={s.title} className={s.done ? "muted" : ""}>{s.done ? <Check size={16} aria-label="Done" /> : b.busy && i === next ? <LoaderCircle size={16} className="spin" aria-label="Working" /> : <Circle size={16} aria-label="To do" />}{s.title}</li>)}</ol>
           </section>}
           <section className="card">
             <div className="row spread"><h2>KPIs</h2><button onClick={() => setForm("kpi")}>Record</button></div>
@@ -139,12 +140,12 @@ function Detail({ id, back }: { id: number; back: () => void }) {
           </section>
           <section className="card">
             <div className="row spread"><h2>Milestones</h2><button onClick={() => setForm("milestone")}>Add</button></div>
-            <ul className="plain">{b.milestones.map((m: Row) => <li key={m.id} className="row"><button className={`tick${m.done ? " on" : ""}`} role="checkbox" aria-checked={!!m.done} aria-label={m.title} onClick={() => run(() => call("milestone_save", { id: m.id, business_id: id, title: m.title, done: !m.done }))}>{!!m.done && <Check size={13} />}</button><span className="grow">{m.title}</span><time>{m.due}</time></li>)}</ul>
+            <ul className="plain">{b.milestones.map((m: Row) => <li key={m.id} className="row"><button className={`tick${m.done ? " on" : ""}`} role="checkbox" aria-checked={!!m.done} aria-label={m.title} onClick={() => run(() => call("milestone_save", { id: m.id, business_id: id, title: m.title, done: !m.done }))}>{!!m.done && <Check size={16} />}</button><span className="grow">{m.title}</span><time>{m.due}</time></li>)}</ul>
           </section>
           <section className="card">
             <h2>Files</h2>
             <ul className="plain">{b.files.map((f: Row) => <li key={f.path}><button className="item" onClick={() => f.dir ? go("files", f.path) : run(() => call("file_open", { path: f.path }))}><span>{f.name}</span></button></li>)}</ul>
-            <button className="quiet" onClick={() => go("files", b.folder)}><Folder size={15} /> Open folder</button>
+            <button className="quiet" onClick={() => go("files", b.folder)}><Folder size={16} /> Open folder</button>
           </section>
           <DeleteRow id={id} name={b.name} back={back} />
         </aside>
@@ -226,7 +227,7 @@ function Work({ id, active, busy }: { id: number; active: Row[]; busy: boolean }
       <div className="composer card row">
         <textarea rows={1} value={draft} aria-label="Message" placeholder="Ask or decide something about this business" onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-        <button className="send" aria-label="Send" title="Send" disabled={!draft.trim()} onClick={send}><ArrowUp size={20} /></button>
+        <button className="send" aria-label="Send" title="Send" disabled={!draft.trim()} onClick={send}><ArrowUp size={18} /></button>
       </div>
     </section>
   );

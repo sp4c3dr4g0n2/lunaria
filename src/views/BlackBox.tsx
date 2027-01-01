@@ -52,7 +52,7 @@ export default function BlackBox() {
         </div>
         <p className="muted">Saves the text with a summary, decisions and tasks. The sound itself is not saved.</p>
         {!b.model_ready && (
-          <div className="banner"><Download size={17} /><span className="grow">{pct === undefined ? `Transcription and the wake phrase need the speech model: ${MODELS[cfg.model]}. It runs on this computer.` : `Downloading, ${pct}%`}</span>
+          <div className="banner"><Download size={16} /><span className="grow">{pct === undefined ? `Transcription and the wake phrase need the speech model: ${MODELS[cfg.model]}. It runs on this computer.` : `Downloading, ${pct}%`}</span>
             <button disabled={busy} onClick={() => run(() => call("speech_download", { size: cfg.model }), "The speech model is ready.").then(() => setPct(undefined))}>Download</button></div>
         )}
       </section>
@@ -61,7 +61,7 @@ export default function BlackBox() {
 
       <section>
         <h2>Clips</h2>
-        {(!!clips?.length || query) && <div className="search"><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transcripts and summaries" aria-label="Search clips" /></div>}
+        {(!!clips?.length || query) && <div className="search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transcripts and summaries" aria-label="Search clips" /></div>}
         {clips && !clips.length && <Empty title={query ? "Nothing found" : "No clips yet"} />}
         {clips?.map((c) => <Clip key={c.id} c={c} />)}
       </section>
@@ -113,7 +113,7 @@ function Clip({ c }: { c: Row }) {
       {a.decisions?.length > 0 && <><b>Decisions</b><ul>{a.decisions.map((d: string, i: number) => <li key={i}>{d}</li>)}</ul></>}
       {a.tasks?.length > 0 && <><b>Tasks heard</b><ul className="plain">{a.tasks.map((t: Row, i: number) => <li key={i} className="row"><span className="grow">{t.title} {t.due && <span className="muted">by {t.due}</span>}</span><button disabled={added.includes(i)} onClick={() => run(() => call<string>("task_save", { title: t.title, due: t.due ?? undefined })).then((r) => r && (setAdded([...added, i]), toast("Task added.")))}>{added.includes(i) ? "Added" : "Add task"}</button></li>)}</ul></>}
       {a.questions?.length > 0 && <><b>Open questions</b><ul>{a.questions.map((d: string, i: number) => <li key={i}>{d}</li>)}</ul></>}
-      <details className="steps"><summary><ChevronRight size={15} />Transcript</summary><p className="transcript">{c.transcript}</p></details>
+      <details className="steps"><summary><ChevronRight size={16} />Transcript</summary><p className="transcript">{c.transcript}</p></details>
     </article>
   );
 }

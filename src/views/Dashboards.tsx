@@ -70,7 +70,7 @@ function Board({ id }: { id: number }) {
     <>
       <div className="board-bar">
         <form className="search" onSubmit={(e) => { e.preventDefault(); if (!wish.trim()) return; run(() => call("background", { title: `Dashboard: ${board.name}`, text: `Change dashboard ${id} ("${board.name}"). Read dashboard_schema and dashboard_get ${id} first, keep the widgets I did not mention, then save the complete list. Requested change: ${wish}` }), "Lunaria is changing the dashboard.").then(() => setWish("")); }}>
-          <Sparkles size={17} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a change, for example: show revenue as bars and add my open tasks" aria-label="Describe a change to this dashboard" />
+          <Sparkles size={16} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a change, for example: show revenue as bars and add my open tasks" aria-label="Describe a change to this dashboard" />
         </form>
         <Segmented label="Period" value={days} onChange={setDays} options={[[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All"]]} />
         <button onClick={() => setEdit({ type: "kpi", source: { type: "kpi" } })}><Plus size={16} /> Widget</button>
@@ -121,10 +121,10 @@ function Widget({ w, business, days, onEdit, onDelete, busy }: { w: Row; busines
   return (
     <>
       <header>
-        <span className="grip" title="Drag to move"><GripVertical size={15} /></span><h3>{w.title || TYPES[w.type]}</h3>
-        {chart && <button className="icon" aria-pressed={table} aria-label="Show as table" title="Show as table" onClick={() => setTable(!table)}><Table2 size={15} /></button>}
-        <button className="icon" aria-label="Edit widget" title="Edit" onClick={onEdit}><Pencil size={14} /></button>
-        <button className="icon" aria-label="Remove widget" title="Remove" disabled={busy} onClick={onDelete}><Trash2 size={14} /></button>
+        <span className="grip" title="Drag to move"><GripVertical size={16} /></span><h3>{w.title || TYPES[w.type]}</h3>
+        {chart && <button className="icon" aria-pressed={table} aria-label="Show as table" title="Show as table" onClick={() => setTable(!table)}><Table2 size={16} /></button>}
+        <button className="icon" aria-label="Edit widget" title="Edit" onClick={onEdit}><Pencil size={16} /></button>
+        <button className="icon" aria-label="Remove widget" title="Remove" disabled={busy} onClick={onDelete}><Trash2 size={16} /></button>
       </header>
       <div className="widget-body">
         {error ? <p className="error">{error}</p> : w.type === "text" ? <Text>{w.text}</Text> : !data ? null : !rows.length ? <p className="muted nodata">No data yet.</p>

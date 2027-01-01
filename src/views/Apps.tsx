@@ -24,7 +24,7 @@ export default function Apps() {
             <div className="row spread"><h2>{suite === "Tools" ? "Blood language and tools" : "ArtCraft suite"}</h2>{missing.length > 1 && <button disabled={Object.keys(going).length > 0} onClick={() => install(missing)}><Download size={16} /> Install all</button>}</div>
             <ul className="tiles small">{list.map((a) => (
               <li key={a.id} className="card app">
-                <div className="row"><i className="app-mark" aria-hidden style={{ "--h": [...a.id].reduce((n: number, c: string) => n * 31 + c.charCodeAt(0), 7) % 360 } as React.CSSProperties}>{title(a.id)[0]}</i><b className="grow" translate="no">{title(a.id)}</b>{a.version && <DeleteButton what={title(a.id)} onDelete={() => call("app_remove", { id: a.id }).then(reload)}><Trash2 size={16} /></DeleteButton>}</div>
+                <div className="row"><i className="app-mark" aria-hidden>{title(a.id)[0]}</i><b className="grow" translate="no">{title(a.id)}</b>{a.version && <DeleteButton what={title(a.id)} onDelete={() => call("app_remove", { id: a.id }).then(reload)}><Trash2 size={16} /></DeleteButton>}</div>
                 <p className="muted">{a.about}</p>
                 <div className="row">
                   {going[a.id] !== undefined ? <progress max={100} value={going[a.id]} aria-label={`Installing ${title(a.id)}`} />

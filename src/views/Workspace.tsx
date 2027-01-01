@@ -41,7 +41,7 @@ export default function Workspace() {
             {running.map((r) => (
               <li key={r.id} className="row">
                 <button className="item" onClick={() => setOpen(r.id)}><span className="clamp">{goal(r)}</span><time>{KIND[r.kind] ?? r.kind}</time></button>
-                <button className="icon" aria-label="Stop" title="Stop" onClick={() => run(() => call("stop", { id: r.id }))}><Square size={15} /></button>
+                <button className="icon" aria-label="Stop" title="Stop" onClick={() => run(() => call("stop", { id: r.id }))}><Square size={16} /></button>
               </li>
             ))}
           </ul>
@@ -99,7 +99,7 @@ function Run({ id, onClose }: { id: string; onClose: () => void }) {
               <li key={i}><details><summary>{label(s.name)} <span className={s.status === "error" ? "bad-text" : "muted"}>{s.status === "error" ? "failed" : `${(s.ms / 1000).toFixed(1)} s`}</span></summary><pre>{s.input}</pre><pre>{s.output}</pre></details></li>
             ))}
           </ul>
-          {["interrupted", "failed", "cancelled"].includes(r.status) && <footer><button className="primary" disabled={busy} onClick={() => run(() => call("run_resume", { id }), "Continuing from the last step.").then(onClose)}><Play size={15} /> Continue</button></footer>}
+          {["interrupted", "failed", "cancelled"].includes(r.status) && <footer><button className="primary" disabled={busy} onClick={() => run(() => call("run_resume", { id }), "Continuing from the last step.").then(onClose)}><Play size={16} /> Continue</button></footer>}
         </>
       )}
     </Modal>

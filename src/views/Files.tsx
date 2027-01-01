@@ -42,7 +42,7 @@ export default function Files() {
         </Modal>
       )}
       <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (query.trim()) run(() => call("knowledge_search", { query })).then((h) => h && setHits(h)); else setHits(undefined); }}>
-        <Search size={17} /><input value={query} onChange={(e) => (setQuery(e.target.value), e.target.value || setHits(undefined))} placeholder="Search inside indexed files" aria-label="Search inside indexed files" />
+        <Search size={16} /><input value={query} onChange={(e) => (setQuery(e.target.value), e.target.value || setHits(undefined))} placeholder="Search inside indexed files" aria-label="Search inside indexed files" />
       </form>
       {hits ? (
         <ul className="rows">
@@ -52,7 +52,7 @@ export default function Files() {
       ) : (
         <>
           <div className="pathbar">
-            <button className="icon" aria-label="Parent folder" disabled={!data?.parent} onClick={() => setPath(data!.parent)}><ArrowUp size={17} /></button>
+            <button className="icon" aria-label="Parent folder" disabled={!data?.parent} onClick={() => setPath(data!.parent)}><ArrowUp size={16} /></button>
             <span title={data?.path}>{data?.path ?? path}</span>
             <button className="icon" aria-label="Reload" onClick={reload}><RefreshCw size={16} /></button>
             <select aria-label="Shared folders" value="" onChange={(e) => e.target.value && setPath(e.target.value)}>
@@ -94,7 +94,7 @@ function Viewer({ file, onClose }: { file: Row; onClose: () => void }) {
       {error && <p className="error">{error}</p>}
       {data !== undefined && (edit ? <textarea className="editor" aria-label="File content" value={text ?? data} onChange={(e) => setText(e.target.value)} spellCheck={false} /> : md ? <Text>{text ?? data}</Text> : <pre className="viewer">{text ?? data}</pre>)}
       <footer>
-        <button onClick={() => run(() => call("file_open", { path: file.path }))}><ExternalLink size={15} /> Open in its app</button>
+        <button onClick={() => run(() => call("file_open", { path: file.path }))}><ExternalLink size={16} /> Open in its app</button>
         {canEdit && !edit && <button onClick={() => setEdit(true)}>Edit</button>}
         {edit && <button className="primary" disabled={busy || text === undefined} onClick={() => run(() => call("file_write", { path: file.path, content: text }), "Saved. The previous version is kept.").then(() => setEdit(false))}>Save</button>}
       </footer>

@@ -22,7 +22,7 @@ export default function Tasks() {
   return (
     <Page title="Tasks" about="Your tasks and the promises found in your messages." actions={<Segmented label="Show" value={show} onChange={setShow} options={[["open", "To do"], ["done", "Done"]]} />}>
       <form className="search" onSubmit={(e) => { e.preventDefault(); if (title.trim()) run(() => call("task_save", { title })).then((r) => r && setTitle("")); }}>
-        <Plus size={17} /><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a task" aria-label="Add a task" disabled={busy} />
+        <Plus size={16} /><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a task" aria-label="Add a task" disabled={busy} />
       </form>
       {error && <p className="error">{error}</p>}
       {data && !rows.length && <Empty icon={<ListChecks size={28} />} title={show === "open" ? "Nothing to do" : "Nothing done yet"}>{show === "open" && "Add a task above, or ask Lunaria to find commitments in your messages."}</Empty>}
@@ -35,8 +35,8 @@ export default function Tasks() {
                 <input type="checkbox" className="check" checked={t.status === "done"} aria-label={`Mark ${t.title} ${t.status === "done" ? "open" : "done"}`} onChange={() => run(() => call("task_save", { id: t.id, status: t.status === "done" ? "open" : "done" }))} />
                 <button className="item" onClick={() => setEdit(t)}>
                   <span><b>{t.title}</b>{(t.notes || t.business || t.contact) && <small className="muted clamp">{[t.business, t.contact, t.notes].filter(Boolean).join(", ")}</small>}</span>
-                  {t.source === "message" && <Mail size={15} aria-label="From a message" />}
-                  {t.priority === 1 && <Flag size={15} className="bad-text" aria-label="High priority" />}
+                  {t.source === "message" && <Mail size={16} aria-label="From a message" />}
+                  {t.priority === 1 && <Flag size={16} className="bad-text" aria-label="High priority" />}
                   {t.status === "doing" && <small className="muted">In progress</small>}
                   <time>{when(t.due)}</time>
                 </button>

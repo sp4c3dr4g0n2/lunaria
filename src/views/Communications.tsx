@@ -27,8 +27,8 @@ export default function Communications() {
     <Page wide title="Communications" actions={
       <>
         <Segmented label="View" value={tab} onChange={setTab} options={[["messages", "Messages"], ["contacts", "Contacts"]]} />
-        <button className="icon" aria-label="Get new messages" title="Get new messages" disabled={busy || !on.length} onClick={sync}><RefreshCw size={17} className={busy ? "spin" : ""} /></button>
-        <button className="icon" aria-label="Call" title="Call" onClick={() => setDial(true)}><Phone size={17} /></button>
+        <button className="icon" aria-label="Get new messages" title="Get new messages" disabled={busy || !on.length} onClick={sync}><RefreshCw size={16} className={busy ? "spin" : ""} /></button>
+        <button className="icon" aria-label="Call" title="Call" onClick={() => setDial(true)}><Phone size={16} /></button>
         <button className="primary" onClick={() => setWrite({ channel: on[0] ?? "email" })}><PenLine size={16} /> Write</button>
       </>}>
       {tab === "contacts" ? <Contacts onWrite={setWrite} /> : !on.length && !data?.length && !query ? (
@@ -39,7 +39,7 @@ export default function Communications() {
       ) : (
         <div className="mail">
           <div className="mail-list">
-            <div className="search"><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search messages" aria-label="Search messages" />
+            <div className="search"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search messages" aria-label="Search messages" />
               <select aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)}><option value="">All</option>{Object.entries(CHANNELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
             {error && <p className="error">{error}</p>}
             {data && !data.length && <p className="muted pad">No messages.</p>}
@@ -89,7 +89,7 @@ function Thread({ head, onEdit }: { head: Row; onEdit: (d: Row) => void }) {
     <section className="thread-pane card" aria-label="Conversation">
       <header className="row spread">
         <div><h2>{head.subject || head.contact || head.sender}</h2><small className="muted">{CHANNELS[head.channel]}</small></div>
-        <button onClick={() => ask(`Read message ${head.id} with its thread. Summarise it in a few lines, list what is asked of me and any commitments, save those as tasks, and draft a reply for me to review. Do not send it.`)}><Sparkles size={15} /> Summarise and draft</button>
+        <button onClick={() => ask(`Read message ${head.id} with its thread. Summarise it in a few lines, list what is asked of me and any commitments, save those as tasks, and draft a reply for me to review. Do not send it.`)}><Sparkles size={16} /> Summarise and draft</button>
       </header>
       <div className="bubbles">
         {error && <p className="error">{error}</p>}
@@ -97,7 +97,7 @@ function Thread({ head, onEdit }: { head: Row; onEdit: (d: Row) => void }) {
           <article key={m.id} className={m.direction}>
             <small className="muted">{m.direction === "in" ? m.sender : m.direction === "draft" ? "Draft" : "You"}, {when(m.ts)}</small>
             <p>{m.body}</p>
-            {parse<Row[]>(m.attachments, []).map((a) => <button key={a.path} className="quiet" onClick={() => run(() => call("file_open", { path: a.path }))}><Paperclip size={14} /> {a.name || a.path.split("/").pop()}</button>)}
+            {parse<Row[]>(m.attachments, []).map((a) => <button key={a.path} className="quiet" onClick={() => run(() => call("file_open", { path: a.path }))}><Paperclip size={16} /> {a.name || a.path.split("/").pop()}</button>)}
             {m.status.startsWith("failed") && <small className="bad-text">{m.status}</small>}
             {m.direction === "draft" && (
               <div className="row">
@@ -113,7 +113,7 @@ function Thread({ head, onEdit }: { head: Row; onEdit: (d: Row) => void }) {
       {head.channel !== "call" && (
         <form className="reply" onSubmit={(e) => (e.preventDefault(), send())}>
           <textarea rows={2} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a reply" aria-label="Reply" />
-          <button className="send" aria-label="Send reply" disabled={busy || !body.trim()}><Send size={17} /></button>
+          <button className="send" aria-label="Send reply" disabled={busy || !body.trim()}><Send size={16} /></button>
         </form>
       )}
     </section>

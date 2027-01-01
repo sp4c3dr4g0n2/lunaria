@@ -79,7 +79,6 @@ export default function App() {
 
   return (
     <AppContext.Provider value={app}>
-      <div className="field-light" aria-hidden />
       {!state.settings.onboarded ? <Onboarding /> : (
         <div className={narrow ? "shell narrow" : "shell"}>
           <nav className={all ? "sidebar glass all" : "sidebar glass"} aria-label="Sections">
@@ -92,13 +91,13 @@ export default function App() {
               {Object.entries(VIEWS).map(([k, [name, Icon]]) => (
                 <li key={k} className={k === "settings" ? "last" : ""}>
                   <button aria-current={view[0] === k ? "page" : undefined} title={narrow ? name : undefined} onClick={() => go(k)}>
-                    <Icon size={18} strokeWidth={1.8} /><span>{name}</span>
+                    <Icon size={18} /><span>{name}</span>
                     {k === "communications" && state.unread > 0 && <em>{state.unread}</em>}
                   </button>
                 </li>
               ))}
             </ul>
-            <button className="more" aria-expanded={all} onClick={() => setAll(!all)}><LayoutGrid size={20} /><span>Menu</span></button>
+            <button className="more" aria-expanded={all} onClick={() => setAll(!all)}><LayoutGrid size={18} /><span>Menu</span></button>
             {mic && (
               <button className="recording" onClick={() => go("blackbox")} title="The microphone is on. Open Black Box.">
                 <i /><span>{state.live ? "Live conversation" : "Microphone on"}</span>
@@ -126,7 +125,7 @@ function Approvals({ list }: { list: Row[] }) {
   const answer = (n: number) => run(() => call("approve", { id: a.id, answer: n }));
   return (
     <section className="approval glass" role="alertdialog" aria-labelledby="ap-t" aria-describedby="ap-d">
-      <h2 id="ap-t"><ShieldAlert size={20} /> Allow this? {label(a.tool)}</h2>
+      <h2 id="ap-t"><ShieldAlert size={18} /> Allow this? {label(a.tool)}</h2>
       <p id="ap-d">{WHY[a.risk]}{a.tainted && " This task has read content written by others, so check that the request is really yours."}</p>
       <dl>{Object.entries({ ...a.args, ...a.affects }).filter(([, v]) => v !== "" && v !== null).map(([k, v]) => <div key={k}><dt>{k.replace(/_/g, " ")}</dt><dd>{typeof v === "string" ? v : JSON.stringify(v, null, 1)}</dd></div>)}</dl>
       <footer>

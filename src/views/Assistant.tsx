@@ -71,7 +71,7 @@ export default function Assistant() {
           {data && rows.length >= 80 && <button className="quiet center" onClick={loadOlder}>Show earlier messages</button>}
           {data && !items.length && (
             <div className="hello">
-              <h1>{greeting()}{state.settings.user_name && `, ${state.settings.user_name}`}.</h1>
+              <h1>What should I take care of?</h1>
               <p className="muted">Tell me what you want done. I plan it, do it with your tools, and ask before anything that cannot be undone or reaches other people.</p>
               <div className="starters">{STARTERS.map((s) => <button key={s} onClick={() => call("send", { text: s }).catch((e) => toast(e.message, true))}>{s}</button>)}</div>
             </div>
@@ -86,7 +86,7 @@ export default function Assistant() {
           {stream && <article className="msg assistant" aria-live="off"><Text>{stream}</Text></article>}
           {active && plan.length > 0 && (
             <ol className="plan" aria-label="Plan">
-              {plan.map((s, i) => <li key={i} className={s.status}>{s.status === "done" ? <Check size={15} /> : s.status === "doing" ? <LoaderCircle size={15} className="spin" /> : s.status === "failed" ? <X size={15} /> : <Circle size={15} />}{s.title}</li>)}
+              {plan.map((s, i) => <li key={i} className={s.status}>{s.status === "done" ? <Check size={16} /> : s.status === "doing" ? <LoaderCircle size={16} className="spin" /> : s.status === "failed" ? <X size={16} /> : <Circle size={16} />}{s.title}</li>)}
             </ol>
           )}
           {active && !stream && <Working since={active.started} waiting={state.approvals.some((a: Row) => a.run === active.id)} />}
@@ -108,26 +108,24 @@ export default function Assistant() {
           </div>
         )}
         <div className="composer glass" onDragOver={(e) => e.preventDefault()} onDrop={(e) => (e.preventDefault(), attach(e.dataTransfer.files))}>
-          {images.length > 0 && <div className="thumbs">{images.map((i, n) => <button key={n} aria-label="Remove image" onClick={() => setImages(images.filter((_, x) => x !== n))}><img src={i} alt="" /><X size={14} /></button>)}</div>}
+          {images.length > 0 && <div className="thumbs">{images.map((i, n) => <button key={n} aria-label="Remove image" onClick={() => setImages(images.filter((_, x) => x !== n))}><img src={i} alt="" /><X size={16} /></button>)}</div>}
           <textarea rows={1} value={draft} autoFocus placeholder={active ? "Add a message; it is handled next" : "Ask or delegate anything"} aria-label="Message"
             onChange={(e) => setDraft(e.target.value)}
             onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), attach(e.clipboardData.files))}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
           <div className="row">
-            <label className="icon" title="Attach images"><ImagePlus size={19} /><input type="file" accept="image/*" multiple hidden aria-label="Attach images" onChange={(e) => (attach(e.target.files ?? []), (e.target.value = ""))} /></label>
+            <label className="icon" title="Attach images"><ImagePlus size={18} /><input type="file" accept="image/*" multiple hidden aria-label="Attach images" onChange={(e) => (attach(e.target.files ?? []), (e.target.value = ""))} /></label>
             <span className="model muted" title="Model in use">{active?.model ?? ""}</span>
-            <button className={state.live ? "icon on" : "icon"} aria-label={state.live ? "End live conversation" : "Start live conversation"} title="Live conversation" onClick={talk}><Mic size={19} /></button>
+            <button className={state.live ? "icon on" : "icon"} aria-label={state.live ? "End live conversation" : "Start live conversation"} title="Live conversation" onClick={talk}><Mic size={18} /></button>
             {active && !draft.trim()
-              ? <button className="send stop" aria-label="Stop" title="Stop" onClick={() => run(() => call("stop", { id: active.id }))}><Square size={15} fill="currentColor" /></button>
-              : <button className="send" aria-label="Send" title="Send" disabled={!draft.trim() && !images.length} onClick={send}><ArrowUp size={20} /></button>}
+              ? <button className="send stop" aria-label="Stop" title="Stop" onClick={() => run(() => call("stop", { id: active.id }))}><Square size={16} fill="currentColor" /></button>
+              : <button className="send" aria-label="Send" title="Send" disabled={!draft.trim() && !images.length} onClick={send}><ArrowUp size={18} /></button>}
           </div>
         </div>
       </div>
     </div>
   );
 }
-
-const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 
 export function Working({ since, waiting }: { since: number; waiting: boolean }) {
   const [now, setNow] = useState(Date.now());
@@ -142,15 +140,15 @@ export function Steps({ item, live }: { item: Item; live: boolean }) {
   return (
     <details className="steps">
       <summary>
-        <ChevronRight size={15} />
-        {live && last.status === "running" ? <><LoaderCircle size={14} className="spin" /> {label(last.name)} <span className="muted">{gist(last.args)}</span></>
+        <ChevronRight size={16} />
+        {live && last.status === "running" ? <><LoaderCircle size={16} className="spin" /> {label(last.name)} <span className="muted">{gist(last.args)}</span></>
           : <>{item.steps.length === 1 ? <>{label(last.name)} <span className="muted">{gist(last.args)}</span></> : `${item.steps.length} steps`}{bad > 0 && <span className="bad-text">{bad} failed</span>}</>}
       </summary>
       <ul>
         {item.steps.map((s, i) => (
           <li key={i}>
             <details>
-              <summary>{s.status === "error" ? <X size={14} className="bad-text" /> : s.status === "running" ? <Circle size={14} /> : <Check size={14} />}{label(s.name)} <span className="muted">{gist(s.args)}</span></summary>
+              <summary>{s.status === "error" ? <X size={16} className="bad-text" /> : s.status === "running" ? <Circle size={16} /> : <Check size={16} />}{label(s.name)} <span className="muted">{gist(s.args)}</span></summary>
               <pre>{JSON.stringify(s.args, null, 2)}</pre>
               {s.output && <pre>{s.output}</pre>}
             </details>
