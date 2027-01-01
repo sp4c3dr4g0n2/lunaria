@@ -1,6 +1,6 @@
 //! Runs one interface command on a profile without opening the app. Setup scripts and tests use it.
 //! Usage: cargo run --example ctl -- <real|folder> <command> [json arguments]. `real` is the installed app's profile; close the app first.
-use velatura_lib::{api, automations, core::Core, plugins, secrets::Secrets};
+use lunaria_lib::{api, automations, core::Core, plugins, secrets::Secrets};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

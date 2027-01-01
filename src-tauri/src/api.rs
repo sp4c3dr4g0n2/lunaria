@@ -1,5 +1,5 @@
 //! The single entry point for the interface. Everything here is done by the user, so no approval is asked.
-use crate::{agent, apps, artcraft, automations, blackbox, business, comms, core::{now, Ctx}, dashboards, desktop, files, keys, live, plugins, providers, rag, sandbox, selfdev, telegram, tools, work};
+use crate::{agent, apps, artcraft, automations, blackbox, business, comms, core::{now, Ctx}, dashboards, desktop, files, keys, live, phone, plugins, providers, rag, sandbox, selfdev, telegram, tools, whatsapp, work};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -9,7 +9,7 @@ pub const SETTINGS: [&str; 24] = ["self_access", "autonomy", "permissions", "rou
     "sip", "blackbox", "live", "source_dir", "onboarded", "theme", "language", "user_name", "background"];
 
 fn secret_ok(n: &str) -> bool {
-    n.len() < 120 && (["email", "telegram", "discord", "whatsapp", "whatsapp_verify", "whatsapp_app_secret", "brave", "artcraft"].contains(&n) || n.starts_with("provider:") || n.starts_with("mcp:"))
+    n.len() < 120 && (["email", "telegram", "discord", "brave", "artcraft", "sip"].contains(&n) || n.starts_with("provider:") || n.starts_with("mcp:"))
 }
 
 pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
@@ -25,7 +25,7 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
             "blackbox": blackbox::snapshot(core), "live": live::running(core), "live_available": live::available(core), "sandbox": sandbox::available(),
             "workspace": core.workspace, "data": core.data, "home": dirs::home_dir(), "version": env!("CARGO_PKG_VERSION"),
             "unread": core.one("SELECT COUNT(*) AS n FROM comms WHERE unread=1 AND direction='in'", &[])?.unwrap_or_default()["n"],
-            "tools": { "spectacle": tools::which("spectacle").is_some(), "npx": tools::which("npx").is_some(), "linphonecsh": tools::which("linphonecsh").is_some(), "parec": tools::which("parec").is_some() },
+            "tools": { "spectacle": tools::which("spectacle").is_some(), "npx": tools::which("npx").is_some(), "parec": tools::which("parec").is_some() },
             "models": core.setting("models"), "restart_pending": selfdev::pending(),
         })),
         "setting_set" => {
@@ -36,6 +36,11 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
                 core.audit("user", "setting", "write", "changed", &format!("{} = {}", s("key"), a["value"]));
             }
             core.set_setting(s("key"), &a["value"])?;
+            match s("key") {
+                "sip" => core.phone.wake.notify_one(),
+                "whatsapp" => core.whatsapp.wake.notify_one(),
+                _ => {}
+            }
             Ok(Value::Null)
         }
         "secret_set" => {
@@ -55,6 +60,10 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
             let c = core.clone();
             tokio::task::spawn_blocking(move || keys::import(&c, &ids.iter().map(String::as_str).collect::<Vec<_>>())).await?
         }
+        "whatsapp_status" => Ok(whatsapp::status(core)),
+        "whatsapp_pair" => whatsapp::pair(core, s("number")).await,
+        "whatsapp_unlink" => whatsapp::unlink(core).await.map(|_| Value::Null),
+        "phone_status" => Ok(phone::status(core)),
         "telegram_status" => telegram::status(core),
         "telegram_unpair" => telegram::unpair(core).map(|_| Value::Null),
         "apps" => Ok(apps::list(core)),

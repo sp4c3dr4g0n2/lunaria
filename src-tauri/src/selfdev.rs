@@ -11,7 +11,7 @@ fn source(core: &Core) -> Result<PathBuf> {
     let s = core.setting("source_dir");
     let p = PathBuf::from(s.as_str().filter(|p| !p.is_empty()).context("set the source folder in Settings > Advanced first")?).canonicalize().context("the source folder does not exist")?;
     if !p.join("src-tauri/tauri.conf.json").exists() || !p.join(".git").exists() {
-        bail!("{} is not Velatura's Git source folder", p.display());
+        bail!("{} is not Lunaria's Git source folder", p.display());
     }
     Ok(p)
 }
@@ -22,7 +22,7 @@ fn tree(core: &Core) -> PathBuf {
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     // Hooks are disabled so that merged files cannot run code through Git.
-    let o = std::process::Command::new("git").args(["-c", "core.hooksPath=/dev/null", "-c", "user.name=Velatura", "-c", "user.email=velatura@localhost"]).args(args).current_dir(dir).output().context("Git is not installed")?;
+    let o = std::process::Command::new("git").args(["-c", "core.hooksPath=/dev/null", "-c", "user.name=Lunaria", "-c", "user.email=lunaria@localhost"]).args(args).current_dir(dir).output().context("Git is not installed")?;
     if !o.status.success() {
         bail!("git {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim());
     }
@@ -60,7 +60,7 @@ async fn checks(core: &Core, src: &Path, work: &Path, install: bool) -> Result<S
     }
     // The speech library's build script downloads this unless it is told where the copy from the last build is.
     let speech = std::fs::read_dir(src.join("src-tauri/target/sherpa-onnx-prebuilt")).into_iter().flatten().flatten().map(|e| e.path().join("lib")).find(|p| p.is_dir());
-    let env = format!("export {}HOME={h} CARGO_HOME={h}/.cargo RUSTUP_HOME={h}/.rustup CARGO_TARGET_DIR={t} VELATURA_NESTED=1 PATH={h}/.cargo/bin:$PATH", speech.as_ref().map(|p| format!("SHERPA_ONNX_LIB_DIR={} ", p.display())).unwrap_or_default(), h = home.display(), t = target.display());
+    let env = format!("export {}HOME={h} CARGO_HOME={h}/.cargo RUSTUP_HOME={h}/.rustup CARGO_TARGET_DIR={t} LUNARIA_NESTED=1 PATH={h}/.cargo/bin:$PATH", speech.as_ref().map(|p| format!("SHERPA_ONNX_LIB_DIR={} ", p.display())).unwrap_or_default(), h = home.display(), t = target.display());
     let mut out = String::new();
     // The registry only: credentials.toml in ~/.cargo stays hidden.
     let ro: Vec<PathBuf> = [cargo.join("registry"), cargo.join("bin"), rustup, modules].into_iter().chain(speech).filter(|p| p.exists()).collect();
@@ -80,7 +80,7 @@ async fn checks(core: &Core, src: &Path, work: &Path, install: bool) -> Result<S
 
 /// The per-user installation, which needs no administrator rights to change. The launcher sets this.
 fn root() -> Option<PathBuf> {
-    std::env::var_os("VELATURA_ROOT").map(PathBuf::from).filter(|p| p.join("current").exists())
+    std::env::var_os("LUNARIA_ROOT").map(PathBuf::from).filter(|p| p.join("current").exists())
 }
 
 /// True when a newer build waits for a restart.
@@ -99,8 +99,8 @@ async fn install(core: &Core, src: &Path) -> Result<String> {
     let done = checks(core, src, &work, true).await;
     let _ = git(src, &["worktree", "remove", "--force", &work.to_string_lossy()]);
     done?;
-    switch(&root, &core.data.join("selfdev/target/release/velatura"))?;
-    core.notify("Velatura improved itself", "The new version starts with the next restart.");
+    switch(&root, &core.data.join("selfdev/target/release/lunaria"))?;
+    core.notify("Lunaria improved itself", "The new version starts with the next restart.");
     core.changed("version");
     Ok("Built. It runs from the next start; if it cannot start, the previous version comes back.".into())
 }
@@ -109,7 +109,7 @@ fn switch(root: &Path, program: &Path) -> Result<()> {
     let versions = root.join("versions");
     let to = versions.join(format!("{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), crate::core::new_id()));
     std::fs::create_dir_all(&to)?;
-    std::fs::copy(program, to.join("velatura")).context("the built program is missing")?;
+    std::fs::copy(program, to.join("lunaria")).context("the built program is missing")?;
     let old = root.join("current").canonicalize()?;
     #[cfg(unix)]
     for (name, target) in [("previous", &old), ("current", &to)] {
@@ -139,7 +139,7 @@ pub async fn tool(core: &Ctx, a: &Value) -> Result<String> {
             }
             std::fs::create_dir_all(work.parent().unwrap())?;
             let _ = git(&src, &["worktree", "prune"]);
-            let branch = format!("velatura/self-{}-{}", chrono::Local::now().format("%Y%m%d"), crate::core::new_id());
+            let branch = format!("lunaria/self-{}-{}", chrono::Local::now().format("%Y%m%d"), crate::core::new_id());
             git(&src, &["worktree", "add", "-b", &branch, &work.to_string_lossy(), "HEAD"])?;
             Ok(format!("Working copy ready on branch {branch}. CLAUDE.md explains the project. Files:\n{}", git(&work, &["ls-files", "src", "src-tauri/src", "docs"])?))
         }
@@ -254,20 +254,20 @@ mod tests {
         std::os::unix::fs::symlink(root.join("versions/a"), root.join("current")).unwrap();
         std::fs::write(root.join("new"), "2").unwrap();
         switch(&root, &root.join("new")).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("current/velatura")).unwrap(), "2");
+        assert_eq!(std::fs::read_to_string(root.join("current/lunaria")).unwrap(), "2");
         assert_eq!(root.join("previous").canonicalize().unwrap(), root.join("versions/a"));
         switch(&root, &root.join("new")).unwrap();
         assert!(!root.join("versions/a").exists() && std::fs::read_dir(root.join("versions")).unwrap().count() == 2);
     }
 
-    /// The whole cycle with the real checks. Give a clone with node_modules in VELATURA_CLONE; takes minutes.
+    /// The whole cycle with the real checks. Give a clone with node_modules in LUNARIA_CLONE; takes minutes.
     #[tokio::test]
     #[cfg(unix)]
     #[ignore]
     async fn real_checks_on_a_clone() {
         let d = tempfile::tempdir().unwrap();
         let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
-        core.set_setting("source_dir", &json!(std::env::var("VELATURA_CLONE").unwrap())).unwrap();
+        core.set_setting("source_dir", &json!(std::env::var("LUNARIA_CLONE").unwrap())).unwrap();
         let run = |v: Value| { let c = core.clone(); async move { tool(&c, &v).await } };
         run(json!({ "action": "start" })).await.unwrap();
         run(json!({ "action": "edit", "path": "src/util.ts", "old": "export", "new": "exprt" })).await.unwrap_err();

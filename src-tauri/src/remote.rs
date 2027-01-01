@@ -27,13 +27,6 @@ impl Remote {
     }
 }
 
-/// What stays on the computer: credentials, the microphone, and the settings that widen what the assistant may do.
-fn allowed(cmd: &str, a: &Value) -> bool {
-    const NO: [&str; 15] = ["secret_set", "keys_scan", "keys_import", "live_start", "blackbox_start", "mcp_connect", "plugin_enable", "app_install", "app_remove", "app_open", "microphones", "speech_download", "telegram_unpair", "telegram_status", "restart"];
-    const KEYS: [&str; 10] = ["autonomy", "permissions", "providers", "mcp_servers", "file_roots", "source_dir", "self_access", "telegram", "blackbox", "sip"];
-    !NO.contains(&cmd) && !(cmd == "setting_set" && KEYS.contains(&a["key"].as_str().unwrap_or("")))
-}
-
 fn mac(key: &[u8], data: &[u8]) -> Hmac<Sha256> {
     let mut m = Hmac::<Sha256>::new_from_slice(key).expect("any key length works");
     m.update(data);
@@ -73,13 +66,23 @@ async fn call(State(core): State<Ctx>, h: HeaderMap, body: Bytes) -> (StatusCode
         return (StatusCode::FORBIDDEN, Json(json!(format!("{e:#}"))));
     }
     let v: Value = serde_json::from_slice(&body).unwrap_or_default();
-    let cmd = v["cmd"].as_str().unwrap_or("");
-    if !allowed(cmd, &v["args"]) {
-        return (StatusCode::BAD_REQUEST, Json(json!("This can only be changed on the computer.")));
-    }
-    match api::dispatch(&core, cmd, v["args"].clone()).await {
-        Ok(v) => (StatusCode::OK, Json(v)),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(json!(format!("{e:#}")))),
+    let cmd = v["cmd"].as_str().unwrap_or("").to_string();
+    let mic = cmd == "blackbox_start" || cmd == "live_start";
+    let c = core.clone();
+    // On its own, so that an installation goes on when the phone disconnects.
+    let job = tokio::spawn(async move { api::dispatch(&c, &cmd, v["args"].clone()).await });
+    // Cloudflare gives up after 100 seconds.
+    match tokio::time::timeout(Duration::from_secs(90), job).await {
+        Ok(Ok(Ok(v))) => {
+            if mic {
+                // People near the computer must know.
+                core.notify("Microphone on", "Turned on from the phone.");
+            }
+            (StatusCode::OK, Json(v))
+        }
+        Ok(Ok(Err(e))) => (StatusCode::BAD_REQUEST, Json(json!(format!("{e:#}")))),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!(format!("{e}")))),
+        Err(_) => (StatusCode::BAD_REQUEST, Json(json!("This takes longer. It goes on at the computer."))),
     }
 }
 
@@ -156,6 +159,7 @@ pub async fn serve(core: Ctx) {
             if let Err(e) = publish(&core).await {
                 eprintln!("telegram app: {e:#}");
             }
+            close();
             *core.remote.url.lock().unwrap() = None;
             core.emit("remote", json!({ "url": null }));
             wait = if t.elapsed() > Duration::from_secs(600) { 5 } else { (wait * 2).min(300) };
@@ -178,15 +182,28 @@ async fn known(core: &Core, url: &str) {
     }
 }
 
+static TUNNEL: Mutex<Option<tokio::process::Child>> = Mutex::new(None);
+
+/// Ends the tunnel. Needed on exit too, because a process that exits drops nothing.
+pub fn close() {
+    TUNNEL.lock().unwrap().take();
+}
+
 async fn publish(core: &Ctx) -> Result<()> {
     let bin = telegram::tunnel(core).await?;
     let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = l.local_addr()?.port();
     let server = axum::serve(l, router(core.clone())).into_future();
-    let mut tunnel = tokio::process::Command::new(bin).args(["tunnel", "--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")])
+    // A tunnel that outlives Lunaria could expose whatever takes its port next. setpriv ends it even after a crash.
+    let mut cmd = match crate::tools::which("setpriv").filter(|_| cfg!(target_os = "linux")) {
+        Some(p) => { let mut c = tokio::process::Command::new(p); c.args(["--pdeathsig", "TERM"]).arg(bin); c }
+        None => tokio::process::Command::new(bin),
+    };
+    let mut tunnel = cmd.args(["tunnel", "--no-autoupdate", "--url", &format!("http://127.0.0.1:{port}")])
         // A tunnel the user set up for something else must not change this one.
         .env("HOME", &core.data).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true).spawn()?;
     let mut lines = BufReader::new(tunnel.stderr.take().context("no tunnel output")?).lines();
+    *TUNNEL.lock().unwrap() = Some(tunnel);
     core.audit("system", "telegram app", "external", "published", "through a Cloudflare tunnel");
     let read = async {
         while let Ok(Some(l)) = lines.next_line().await {
@@ -243,9 +260,13 @@ mod tests {
         for bad in [signed("1:tok", 8, now()), signed("2:tok", 7, now()), signed("1:tok", 7, now() - 90_000), signed("1:tok", 7, now()).replace("Ann", "Bob"), String::new()] {
             assert_eq!(ask(bad, state.clone()).await.0, 403);
         }
-        for cmd in [json!({ "cmd": "secret_set", "args": { "name": "email", "value": "x" } }), json!({ "cmd": "setting_set", "args": { "key": "autonomy", "value": "auto" } }), json!({ "cmd": "blackbox_start", "args": {} })] {
-            assert!(ask(signed("1:tok", 7, now()), cmd).await.1.as_str().unwrap().contains("on the computer"));
+        for cmd in [json!({ "cmd": "secret_set", "args": { "name": "email", "value": "x" } }), json!({ "cmd": "setting_set", "args": { "key": "autonomy", "value": "auto" } })] {
+            assert_eq!(ask(signed("1:tok", 8, now()), cmd.clone()).await.0, 403, "only the owner");
+            assert_eq!(core.setting("autonomy"), "balanced");
+            assert_eq!(ask(signed("1:tok", 7, now()), cmd).await.0, 200);
+            core.set_setting("autonomy", &json!("balanced")).unwrap();
         }
+        assert!(core.secrets.get("email").unwrap().is_some());
         let page = core.http.get(&base).send().await.unwrap();
         assert!(page.headers()["content-security-policy"].to_str().unwrap().contains("web.telegram.org") && page.text().await.unwrap() == "<html>");
     }
@@ -278,7 +299,7 @@ mod tests {
             (0, String::new())
         } };
         let page = get(url.clone(), String::new()).await;
-        assert!(page.1.contains("Velatura"), "{page:?}");
+        assert!(page.1.contains("Lunaria"), "{page:?}");
         assert_eq!(get(format!("{url}/api/poll"), signed("1:other", 7, now())).await.0, 403);
         assert_eq!(get(format!("{url}/api/poll"), signed("1:tok", 7, now())).await.0, 200);
         let (wait, later) = (get(format!("{url}/api/poll?after={}", core.remote.events.lock().unwrap().0), signed("1:tok", 7, now())), async { tokio::time::sleep(Duration::from_secs(2)).await; core.emit("hello", json!(1)); });

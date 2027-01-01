@@ -1,7 +1,7 @@
 # User manual
 
 ## First start
-Give a name, turn on a model provider, press **Test**, and choose how independent Velatura may be. With Ollama nothing
+Give a name, turn on a model provider, press **Test**, and choose how independent Lunaria may be. With Ollama nothing
 leaves your computer. **Find keys on this computer** looks for API keys that other programs saved in their settings; you choose
 which ones to use, and they are copied to the system keyring. With small local models, choose a model you know rather than "Automatic".
 
@@ -10,6 +10,7 @@ which ones to use, and they are copied to the system keyring. With small local m
 | Ask first | Only reading |
 | Balanced | Reading, and changes that can be undone |
 | Independent | Also programs and desktop control, unless the task has read outside content |
+| Full | Everything, also sending, buying and deleting, even after reading outside content |
 
 Set exceptions for single tools in **Tools, Permissions**.
 
@@ -19,7 +20,7 @@ Set exceptions for single tools in **Tools, Permissions**.
 - **Workspace**: what is running, what is due, and the full history. An interrupted task has a **Continue** button.
 - **Communications**: all channels in one list. *Summarise and draft* prepares a reply; you send it.
 - **Calendar, Tasks**: double-click a day for a new event. Tasks include promises found in messages.
-- **Files**: the workspace and folders you share. *Index* makes them searchable. Deleted files go to Velatura's trash.
+- **Files**: the workspace and folders you share. *Index* makes them searchable. Deleted files go to Lunaria's trash.
 - **Business**: *Random generate business* researches an idea and prepares plan, brand, website, financial model, roadmap
   and tasks. "Verified quote" means the quoted sentence was found on the page that was opened; it does not prove the
   page is right. Everything else is an estimate.
@@ -28,7 +29,9 @@ Set exceptions for single tools in **Tools, Permissions**.
   decisions and tasks. The sound is never saved.
 - **Memory**: what it remembers. Delete anything you do not want kept.
 - **Automations**: times, events, and random moments. Four examples are included and switched off, among them a daily briefing.
-- **Tools**: permissions, apps (the ArtCraft suite, Blood, Baku), MCP servers, plugins and skills.
+- **Tools**: permissions, apps (the ArtCraft suite, Blood, Baku, the browser), MCP servers, plugins and skills.
+  *Browser* lets the assistant use your Firefox with your sign-ins, in its own tabs. Lunaria opens Firefox itself when it is
+  needed. If Firefox is already open and was not opened by Lunaria, close it once. Just ask: "open this site and tell me…".
 - **Settings**: models, safety, channels, voice, and the activity log.
 
 ## Connect channels (Settings, Channels)
@@ -37,9 +40,13 @@ Set exceptions for single tools in **Tools, Permissions**.
   account gives orders by text, voice and photo, and gets notifications and approval buttons. Messages from anyone else only
   arrive under Communications. Send `/app` for the whole interface on your phone and `/stop` to stop the current work.
 - **Discord**: create a bot, allow *Message Content Intent*, invite it, and give the channel IDs.
-- **WhatsApp**: needs a Meta developer app with the WhatsApp Cloud API. To receive messages, Meta must reach the local port
-  through a tunnel you set up, with `/webhook` at the end of the address. Restart Velatura after turning it on.
-- **Calls**: with `linphone-cli` installed and an account set in Linphone, you can call, answer and hang up.
+- **WhatsApp**: turn it on and scan the code with your phone (WhatsApp, Settings, Linked devices), or enter your number and type
+  the code you get on the phone. It is your normal account: Lunaria reads new messages and can write and send files. The
+  connection is unofficial, and WhatsApp may block accounts that use one, above all for bulk messages.
+- **Phone**: give Lunaria a SIP account of its own, for example a free one from subscribe.linphone.org, with its address and
+  password. Lunaria answers every call by voice while it is running (this needs a Google Gemini key). Enter your own address
+  too: calls from it can ask for anything Lunaria can do. Everyone else can talk and leave a message, and reaches no data and no
+  tools. What was said is saved under Communications, Calls. Lunaria can also call someone for you and say what you ask.
 
 ## Voice
 Add a Google Gemini key in **Settings, Voice**, then press the microphone beside the message box. For the wake phrase, turn

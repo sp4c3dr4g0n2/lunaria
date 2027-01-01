@@ -20,7 +20,9 @@ The Rust core does not know about Tauri. `lib.rs` connects it to the window, tra
 | `work`, `automations` | Tasks, calendar, contacts; schedules and event triggers |
 | `telegram`, `remote` | The paired owner's private line, and the same interface inside Telegram |
 | `keys`, `apps`, `audio` | Key finder, installer for ArtCraft, Blood and Baku, microphone and speakers |
-| `comms` | Email, Telegram, WhatsApp Cloud API, Discord, SIP through Linphone |
+| `browser` | The user's Firefox through agent-browser (WebDriver BiDi): starting it, allowed tools, what approvals show |
+| `comms`, `whatsapp` | Email, Telegram, Discord; WhatsApp as a linked device |
+| `phone`, `line` | SIP account and calls; the sound of a call (RTP, SRTP, G.711), which `live` listens and speaks to |
 | `business`, `dashboards` | Evidence, plans, KPIs, financial model; validated widgets |
 | `blackbox`, `live` | Audio ring buffer, voice detection, wake phrase, transcription; Gemini Live |
 | `mcp`, `plugins`, `artcraft`, `desktop`, `selfdev` | MCP client, sandboxed scripts, ArtCraft, screen and input, improving its own code |
@@ -40,7 +42,7 @@ The Rust core does not know about Tauri. `lib.rs` connects it to the window, tra
 
 - Mail, web pages, shared files and MCP results are marked as outside content. A run that has read any asks before
   programs, sending and deleting, even at the "Independent" level or with a standing "Always allow".
-- Spending money or credits always asks. A few destructive commands are refused in every mode.
+- Spending money or credits always asks. Only the "Full" level gives up these questions, all of them. A few destructive commands are refused in every mode.
 - Commands and plugins run without your home folder, session, keyring or network. Asking for more needs approval.
 - A plugin changed outside the app no longer matches its recorded hash and is switched off.
 - MCP servers are ordinary programs with your user's rights. They are not sandboxed.
@@ -48,7 +50,7 @@ The Rust core does not know about Tauri. `lib.rs` connects it to the window, tra
   a change to the safety code itself asks for approval.
 
 - The app in Telegram starts only after the owner asks for it. Every request carries Telegram's signed proof of who opened it;
-  the server checks the signature, the age and the account, and refuses commands that touch keys, the microphone or safety.
+  the server checks the signature, the age and the account. The owner can do there all that the desktop interface can.
 - The key finder returns names and places, never values, and the agent has no tool for it.
 
 ## Interface language

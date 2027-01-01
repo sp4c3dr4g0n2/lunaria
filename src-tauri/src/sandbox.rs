@@ -10,7 +10,7 @@ pub struct Output {
 
 pub fn available() -> bool {
     // Self-development runs the test suite inside the sandbox, where a second one cannot start.
-    cfg!(target_os = "linux") && std::env::var_os("VELATURA_NESTED").is_none() && crate::tools::which("bwrap").is_some()
+    cfg!(target_os = "linux") && std::env::var_os("LUNARIA_NESTED").is_none() && crate::tools::which("bwrap").is_some()
 }
 
 /// `rw` folders are writable, `ro` folders readable; both appear at their real path.

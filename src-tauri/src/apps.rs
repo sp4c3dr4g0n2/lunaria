@@ -1,6 +1,6 @@
-//! Optional programs Velatura can install for itself: the ArtCraft suite, the Blood language and a tunnel for the Telegram app.
-//! Files come from each project's GitHub releases, must match the digest GitHub publishes, and stay in Velatura's own folder.
-use crate::{core::{Core, Ctx}, mcp, plugins};
+//! Optional programs Lunaria can install for itself: the ArtCraft suite, the Blood language and a tunnel for the Telegram app.
+//! Files come from each project's GitHub releases, must match the digest GitHub publishes, and stay in Lunaria's own folder.
+use crate::{browser, core::{Core, Ctx}, mcp, plugins};
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -41,6 +41,7 @@ pub const APPS: &[App] = &[
     a("stencilcraft", "storytold/stencilcraft", "Diagrams"),
     a("blood", "anomalyco/blood", "The Blood programming language, made for AI agents (pre-alpha)"),
     a("baku", "anomalyco/baku", "Blender for agents, without a window"),
+    a("browser", "vercel-labs/agent-browser", "Lets the assistant use your own Firefox, with your sign-ins, in its own tabs"),
     a("cloudflared", "cloudflare/cloudflared", "Secure tunnel that lets Telegram reach the app on this computer"),
 ];
 
@@ -79,7 +80,10 @@ fn rank(name: &str) -> Option<u8> {
         return None;
     }
     if cfg!(target_os = "linux") && n.contains("linux") {
-        return if n.ends_with("-linux-amd64") || n.ends_with("-linux-arm64") { Some(0) } else if n.ends_with(".deb") && crate::tools::which("dpkg-deb").is_some() { Some(1) } else if n.ends_with(".tar.zst") { Some(2) } else if n.ends_with(".tar.gz") { Some(3) } else { None };
+        return if n.ends_with("-linux-amd64") || n.ends_with("-linux-x64") || n.ends_with("-linux-arm64") { Some(0) } else if n.ends_with(".deb") && crate::tools::which("dpkg-deb").is_some() { Some(1) } else if n.ends_with(".tar.zst") { Some(2) } else if n.ends_with(".tar.gz") { Some(3) } else { None };
+    }
+    if cfg!(windows) && n.ends_with("-win32-x64.exe") {
+        return Some(0);
     }
     if cfg!(windows) && n.contains("windows") {
         return if n.ends_with("portable.zip") { Some(0) } else if n.ends_with(".zip") { Some(1) } else if n.ends_with("amd64.exe") { Some(1) } else { None };
@@ -196,7 +200,7 @@ pub async fn install(core: &Ctx, id: &str) -> Result<String> {
         let (main, gui) = unpack(id, &file, &tmp.join("files")).await?;
         std::fs::remove_file(&file)?;
         let moved = |p: &Path| dest.join(p.strip_prefix(&tmp).unwrap_or(p));
-        let is_mcp = id == "baku" || main.file_stem().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("-cli"));
+        let is_mcp = id == "baku" || id == "browser" || main.file_stem().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("-cli"));
         std::fs::write(tmp.join("installed.json"), json!({ "version": version, "bin": moved(&main), "gui": gui.as_deref().map(moved), "mcp": is_mcp }).to_string())?;
         anyhow::Ok(())
     }.await;
@@ -261,6 +265,10 @@ pub async fn connect(core: &Core, id: &str) -> Result<Vec<String>> {
     let b = bin(core, app(id)?.id).with_context(|| format!("{id} is not installed; the user can install it in Tools > Apps"))?;
     if core.mcp.status().get(id).is_none() {
         let ws = core.workspace.to_string_lossy().into_owned();
+        if id == "browser" {
+            browser::connect(core, b).await?;
+            return Ok(mcp::names(core, id));
+        }
         let args = if id == "baku" { json!(["mcp", "--session", "velatura"]) } else { json!(["mcp", "--headless", "--automation-read-root", ws, "--automation-write-root", ws]) };
         core.mcp.connect(core, &json!({ "name": id, "command": b, "args": args, "trusted": true })).await?;
     }
@@ -281,7 +289,8 @@ mod tests {
         assert!(rank("g-linux-x86_64.deb") < rank("g-linux-x86_64-nightly.tar.gz") || crate::tools::which("dpkg-deb").is_none());
         assert!(rank("blood-0.0.30-linux-x86_64.tar.gz").is_some());
         assert_eq!(rank("cloudflared-linux-amd64"), Some(0));
-        for bad in ["cloudflared-fips-linux-amd64", "blood-0.0.30-linux-arm64.tar.gz", "x-windows-x86_64.zip", "x-linux-x86_64.rpm", "SHA256SUMS"] {
+        assert_eq!(rank("agent-browser-linux-x64"), Some(0));
+        for bad in ["agent-browser-linux-musl-x64", "agent-browser-win32-x64.exe", "cloudflared-fips-linux-amd64", "blood-0.0.30-linux-arm64.tar.gz", "x-windows-x86_64.zip", "x-linux-x86_64.rpm", "SHA256SUMS"] {
             assert_eq!(rank(bad), None, "{bad}");
         }
     }

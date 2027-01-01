@@ -6,10 +6,10 @@ State of 1 January 2027, version 0.1.0. Everything was tried on Kubuntu 26.10 (K
 
 | What | Command | Result |
 |---|---|---|
-| Core | `cargo test --lib` in `src-tauri` | 53 passed; 5 need real services and run only on request |
+| Core | `cargo test --lib` in `src-tauri` | 56 passed; 6 need real services and run only on request |
 | Interface | `npm test` | 7 passed, including "every text has an Italian version" |
 | Types | `npx tsc --noEmit` | clean |
-| Ubuntu 24.04 and Windows Server 2025 | [GitHub Actions](https://github.com/sp4c3dr4g0n2/velatura/actions) | builds and core tests on every change |
+| Ubuntu 24.04 and Windows Server 2025 | [GitHub Actions](https://github.com/sp4c3dr4g0n2/lunaria/actions) | builds and core tests on every change |
 
 ## Tried with the real service or device
 
@@ -22,6 +22,7 @@ State of 1 January 2027, version 0.1.0. Everything was tried on Kubuntu 26.10 (K
 | Telegram | The bot logs in and receives. Writing with a person was **not** tried |
 | The app inside Telegram | Through a real Cloudflare tunnel with a signed identity: owner accepted, others refused, live updates arrive, tunnel closes. It was **not** opened on a real phone |
 | ArtCraft suite, Blood, Baku, cloudflared | All 24 installed from their releases, checksums compared. The assistant made, saved and checked a spreadsheet in GridCraft. The other apps were installed but not operated |
+| Browser | On a throwaway Firefox profile: started Firefox, left the existing tab alone, read a page and filled in a form. It was **not** tried with a signed-in account |
 | Blood | The sample program ran in the sandbox |
 | Black Box | Recording from a virtual microphone, exact transcript, buffer empty after clearing |
 | Improving itself | On a copy of the source: a broken change was refused by the checks, a good one was merged and rolled back |
@@ -31,7 +32,7 @@ State of 1 January 2027, version 0.1.0. Everything was tried on Kubuntu 26.10 (K
 
 ## Not tried
 
-- Discord, WhatsApp and calls through Linphone with real accounts; Anthropic, OpenRouter, OpenAI, Brave Search and SearXNG.
+- Discord and WhatsApp with real accounts; Anthropic, OpenRouter, OpenAI, Brave Search and SearXNG.
 - Mouse and keyboard control on a real desktop.
 - The Windows version in the hands of a person: only its build and unit tests ran. macOS was never built.
 - Long use over days, and many users' different systems.
@@ -49,6 +50,12 @@ docker run -d --rm --name gm -v $PWD/gm.p12:/home/greenmail/greenmail.p12:ro -p 
 SSL_CERT_FILE=$PWD/c.pem cargo test --lib real_mail -- --ignored
 ```
 
+The browser, with an empty folder as its Firefox profile (for the snap version, inside `~/snap/firefox/common`):
+
+```bash
+MOZ_HEADLESS=1 LUNARIA_FIREFOX_PROFILE=~/snap/firefox/common/lunaria-test cargo test --lib real_browser -- --ignored
+```
+
 The tunnel, after `npm run build` and with cloudflared installed in the app:
 
 ```bash
@@ -58,5 +65,5 @@ CLOUDFLARED=~/.local/share/app.velatura.desktop/apps/cloudflared cargo test --li
 Improving itself, on a clone that has `node_modules` and `src-tauri/target/sherpa-onnx-prebuilt`:
 
 ```bash
-VELATURA_CLONE=/path/to/clone cargo test --lib real_checks_on_a_clone -- --ignored --nocapture
+LUNARIA_CLONE=/path/to/clone cargo test --lib real_checks_on_a_clone -- --ignored --nocapture
 ```

@@ -16,7 +16,7 @@ type Tab = "tools" | "apps" | "servers" | "plugins" | "skills";
 export default function Tools() {
   const [tab, setTab] = useState<Tab>("tools");
   return (
-    <Page title="Tools" about="What Velatura can use, and when it must ask you first." actions={<Segmented label="Section" value={tab} onChange={setTab} options={[["tools", "Permissions"], ["apps", "Apps"], ["servers", "MCP servers"], ["plugins", "Plugins"], ["skills", "Skills"]]} />}>
+    <Page title="Tools" about="What Lunaria can use, and when it must ask you first." actions={<Segmented label="Section" value={tab} onChange={setTab} options={[["tools", "Permissions"], ["apps", "Apps"], ["servers", "MCP servers"], ["plugins", "Plugins"], ["skills", "Skills"]]} />}>
       {tab === "tools" ? <Catalog /> : tab === "apps" ? <Apps /> : tab === "servers" ? <Servers /> : tab === "plugins" ? <Plugins /> : <Skills />}
     </Page>
   );
@@ -111,7 +111,7 @@ function Plugins() {
   const [wish, setWish] = useState("");
   return (
     <>
-      <form className="search" onSubmit={(e) => { e.preventDefault(); if (wish.trim()) ask(`Create a new tool with plugin_create: ${wish}. Test it, then show me how to use it.`); }}><Plug size={17} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a tool and Velatura writes, tests and installs it" aria-label="Describe a new tool" /></form>
+      <form className="search" onSubmit={(e) => { e.preventDefault(); if (wish.trim()) ask(`Create a new tool with plugin_create: ${wish}. Test it, then show me how to use it.`); }}><Plug size={17} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a tool and Lunaria writes, tests and installs it" aria-label="Describe a new tool" /></form>
       {!state.sandbox && <p className="error">Plugins need the bubblewrap package, which isolates them from your files.</p>}
       {data && !data.length && <Empty title="No plugins yet">Plugins are small scripts that run in a sandbox. If one is changed outside the app, it is switched off.</Empty>}
       <ul className="rows">{data?.map((p) => <li key={p.name} className="row"><div className="item"><span><b>{label(p.name)}</b><small className="muted">{p.error ?? p.about}{p.network && ". Uses the internet."}</small></span></div><Toggle label={`${p.name} on`} on={p.enabled} disabled={!!p.error} onChange={(on) => run(() => call("plugin_enable", { name: p.name, on }))} /></li>)}</ul>
@@ -125,7 +125,7 @@ function Skills() {
   const { data: text } = useData<string>(open ? "skill_read" : null, { name: open });
   return (
     <>
-      <p className="muted">Written instructions that Velatura reads before a kind of work. Ask it to save a new one after it has learned something.</p>
+      <p className="muted">Written instructions that Lunaria reads before a kind of work. Ask it to save a new one after it has learned something.</p>
       <ul className="rows">{data?.map((s) => <li key={s.name}><button className="item" onClick={() => setOpen(s.name)}><span><b>{label(s.name.replace(/-/g, " "))}</b><small className="muted">{s.description}</small></span></button></li>)}</ul>
       {open && text && <Modal title={label(open.replace(/-/g, " "))} onClose={() => setOpen(undefined)} wide><Text>{text.replace(/^---[\s\S]*?---\n/, "")}</Text></Modal>}
     </>

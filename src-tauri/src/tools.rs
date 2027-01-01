@@ -1,7 +1,7 @@
 //! The tool registry: what exists, how risky each call is, and where it runs.
 use crate::{
     agent::Run,
-    apps, artcraft, automations, business, comms,
+    apps, artcraft, automations, browser, business, comms,
     core::{clip, Core, Ctx},
     dashboards, desktop, files, plugins,
     policy::Risk,
@@ -54,7 +54,7 @@ pub const TOOLS: &[Tool] = &[
     t("file_edit", "core", Write, "Replace one exact passage in a file.", "path:str!; old:str! Must occur exactly once; new:str!"),
     t("file_search", "files", Read, "Find files by name or text inside a folder.", "query:str!; path:str"),
     t("file_move", "files", Write, "Move or rename a file.", "from:str!; to:str!"),
-    t("file_delete", "files", Write, "Move a file or folder to Velatura's trash, from which it can be restored.", "path:str!"),
+    t("file_delete", "files", Write, "Move a file or folder to Lunaria's trash, from which it can be restored.", "path:str!"),
     t("web_search", "core", Read, "Search the web.", "query:str!"),
     t("web_fetch", "core", Read, "Read a public web page as text.", "url:str!"),
     t("shell", "core", Write, "Run a shell command in a sandbox: it sees only the workspace, with no network. Python and Node work if installed.", "command:str!; network:bool Allow internet access; unsandboxed:bool Run directly on the computer, needed for system tools or other folders; timeout:int Seconds, up to 600"),
@@ -72,8 +72,8 @@ pub const TOOLS: &[Tool] = &[
     t("comms_read", "mail messages", Read, "Read a message with its thread and mark it read.", "id:int!"),
     t("comms_draft", "mail messages", Write, "Save a draft the user can review and send.", "channel:str!; to:str! Address, chat ID, phone number or channel ID; subject:str; body:str!; attachments:arr File paths; reply_to:int Message id"),
     t("comms_send", "mail messages", External, "Send a message or a saved draft.", "draft_id:int; channel:str; to:str; subject:str; body:str; attachments:arr File paths; reply_to:int Message id"),
-    t("call_start", "phone calls sip", External, "Start a phone call through Linphone or the system SIP app.", "address:str! SIP address or number"),
-    t("call_control", "phone calls sip", Exec, "Answer, hang up or check calls in Linphone.", "action:str! answer, hangup or status"),
+    t("call_start", "phone calls sip", External, "Call someone by phone and talk to them with your own voice, through the connected SIP or Linphone account. Returns when they answer; what was said appears under messages, channel call.", "address:str! SIP address or number; purpose:str! What you call for and what you should find out or say, complete, because the voice knows nothing else"),
+    t("call_control", "phone calls sip", Exec, "Check or end the phone call that is running.", "action:str! hangup or status"),
     t("automation_save", "automation schedule", Write, "Create or update a scheduled or event-driven automation.", "id:int; name:str!; trigger:obj! One of {type:cron, expr:'0 8 * * 1-5'}, {type:every, minutes:60}, {type:at, time:'2026-03-01T09:00'}, {type:random, min_hours:20, max_hours:60}, {type:event, event:message.received, contains:'invoice'}. Events: message.received, task.done, file.indexed, kpi.recorded, clip.created; prompt:str! What to do each time; enabled:bool"),
     t("automation_list", "automation schedule", Read, "List automations.", ""),
     t("automation_delete", "automation schedule", Destructive, "Delete an automation. Prefer disabling it.", "id:int!"),
@@ -93,12 +93,12 @@ pub const TOOLS: &[Tool] = &[
     t("skill_save", "skills", Write, "Write a reusable skill: instructions for a kind of work.", "name:str! lowercase-with-dashes; description:str! When to use it; instructions:str!"),
     t("plugin_create", "plugins tools", Write, "Create a new tool as a sandboxed script. The script itself must read its arguments as JSON from standard input and print its result; a function alone does nothing. Python: import json,sys; a=json.load(sys.stdin); print(len(a['text'])). The test must pass.", "name:str! lowercase_with_underscores; description:str!; parameters:obj! JSON Schema of the arguments; language:str! python, node or sh; code:str!; test_args:obj!; test_expect:str! Text the output must contain; network:bool"),
     t("plugin_list", "plugins tools", Read, "List plugins.", ""),
-    t("screenshot", "desktop computer screen", Exec, "Take a screenshot and look at it.", ""),
+    t("screenshot", "desktop computer screen", Exec, "Take a screenshot. With send the user gets it at once, one picture per monitor; use that when they ask for a screenshot. Without it only you see it, to operate the desktop.", "send:bool"),
     t("open", "desktop computer apps", Exec, "Open a file, folder, web address or installed application.", "target:str! Path, https address, or application ID such as org.kde.kate"),
     t("desktop_input", "desktop computer mouse keyboard", Exec, "Control mouse and keyboard when a program cannot be operated another way. Take a screenshot first; positions run from 0 to 1000 across the whole screenshot.", "actions:objs! Items: {type:move_to,x,y}, {type:click_at,x,y,button:left,times:1}, {type:drag,x,y} from the current position, {type:move,dx,dy}, {type:click,button:left}, {type:text,text}, {type:key,key:Return}, {type:scroll,steps}, {type:wait,ms}"),
-    t("self_dev", "self development improve code", Write, "Improve Velatura's own source code safely. start makes an isolated copy; then use list, read, write or edit on it; test runs every check; merge applies it only if the checks pass; discard drops it; rollback undoes the last merge.", "action:str! start, list, read, write, edit, diff, test, merge, discard, rollback, or install to build the merged source and use it from the next start; path:str; content:str; old:str; new:str; message:str What changed, for merge"),
-    t("self_settings", "self settings configuration", Write, "Read or change Velatura's own settings. Leave key empty to list them.", "key:str; value:str The new value as JSON, or nothing to read it"),
-    t("app_tools", "apps photo vector video audio music spreadsheet document presentation pdf cad 3d blender font animation diagram artcraft", Write, "Load the tools of an installed app: the ArtCraft suite (photos, vector art, video, audio, spreadsheets, documents, slides, PDF, CAD, 3D and more) or baku (Blender).", "app:str! App name; query:str What you want to do, to load only matching tools"),
+    t("self_dev", "self development improve code", Write, "Improve Lunaria's own source code safely. start makes an isolated copy; then use list, read, write or edit on it; test runs every check; merge applies it only if the checks pass; discard drops it; rollback undoes the last merge.", "action:str! start, list, read, write, edit, diff, test, merge, discard, rollback, or install to build the merged source and use it from the next start; path:str; content:str; old:str; new:str; message:str What changed, for merge"),
+    t("self_settings", "self settings configuration", Write, "Read or change Lunaria's own settings. Leave key empty to list them.", "key:str; value:str The new value as JSON, or nothing to read it"),
+    t("app_tools", "apps browser website photo vector video audio music spreadsheet document presentation pdf cad 3d blender font animation diagram artcraft", Write, "Load the tools of an installed app: the ArtCraft suite (photos, vector art, video, audio, spreadsheets, documents, slides, PDF, CAD, 3D and more), baku (Blender) or browser (the user's own Firefox, for websites that need a sign-in, JavaScript or clicks).", "app:str! App name; query:str What you want to do, to load only matching tools"),
     t("artcraft_generate", "image video media design artcraft", Financial, "Generate an image or video with ArtCraft. Uses the user's credits.", "kind:str! image or video; model:str! Model name from ArtCraft's documentation; prompt:str!; aspect_ratio:str wide_sixteen_by_nine, tall_nine_by_sixteen or square; duration_seconds:int Video only; image_urls:arr Reference images"),
     t("artcraft_status", "image video media design artcraft", Read, "Check an ArtCraft job and get the result link.", "job:str!"),
 ];
@@ -130,7 +130,7 @@ fn schema(params: &str) -> Value {
 }
 
 /// Checks required fields and basic types. Numbers sent as text are common with small models, so they are converted.
-fn normalize(schema: &Value, args: &Value) -> Result<Value> {
+pub fn normalize(schema: &Value, args: &Value) -> Result<Value> {
     let mut a = args.as_object().cloned().context("arguments must be an object")?;
     for r in schema["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         if a.get(r).is_none_or(Value::is_null) {
@@ -217,6 +217,10 @@ fn find(core: &Core, run: &mut Run, query: &str) -> String {
 
 /// Validates that the tool exists and returns the risk of this particular call.
 pub fn check(core: &Core, name: &str, args: &Value) -> Result<Risk> {
+    // Long addresses can smuggle data to a server.
+    if browser::is(name) && browser::prepare(core, name, args)?["url"].as_str().unwrap_or("").len() > 300 {
+        return Ok(External);
+    }
     if name.starts_with("mcp__") {
         return core.mcp.specs().iter().any(|s| s.name == name).then(|| core.mcp.risk(name)).context("that MCP tool is not connected");
     }
@@ -239,6 +243,9 @@ pub fn check(core: &Core, name: &str, args: &Value) -> Result<Risk> {
 }
 
 pub async fn exec(core: &Ctx, run: &mut Run, name: &str, args: &Value) -> Result<String> {
+    if browser::is(name) {
+        return Ok(untrusted("browser", &browser::call(core, run, name, args).await?));
+    }
     if name.starts_with("mcp__") {
         return Ok(untrusted(name, &core.mcp.call(core, name, args).await?));
     }
@@ -313,8 +320,12 @@ pub async fn exec(core: &Ctx, run: &mut Run, name: &str, args: &Value) -> Result
             Ok(done)
         }
         "plugin_list" => show(&plugins::list(core)),
+        "screenshot" if a["send"] == true => {
+            run.show = desktop::monitors(core).await?;
+            Ok(format!("The user has received {} pictures: {}. Just say so in a few words.", run.show.len(), run.show.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", ")))
+        }
         "screenshot" => {
-            if !crate::providers::models(core).iter().any(|m| m.vision == Some(true) && m.tools == Some(true)) {
+            if !crate::providers::sees(core) {
                 bail!("no available model can see images");
             }
             run.images.push(desktop::screenshot(core).await?);
@@ -401,7 +412,7 @@ mod tests {
         assert_eq!(check(&core, "comms_send", &json!({})).unwrap(), External);
         assert!(check(&core, "nope", &json!({})).is_err());
         assert!(check(&core, "mcp__x__y", &json!({})).is_err());
-        let mut run = Run { id: "r".into(), conv: "c".into(), cancel: Default::default(), tainted: false, active: Default::default(), images: vec![], granted: Default::default(), only: &[] };
+        let mut run = Run { id: "r".into(), conv: "c".into(), cancel: Default::default(), tainted: false, active: Default::default(), images: vec![], show: vec![], granted: Default::default(), only: &[] };
         let before = specs(&core, &run).len();
         find(&core, &mut run, "send an email");
         assert!(run.active.contains("comms_send") && specs(&core, &run).len() > before);

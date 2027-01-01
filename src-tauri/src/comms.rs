@@ -1,5 +1,5 @@
-//! Email, Telegram, WhatsApp Cloud API, Discord and SIP behind one message store.
-use crate::{automations, core::{clip, new_id, now, Core, Ctx}, files, providers::checked, tools::{untrusted, which}};
+//! Email, Telegram, WhatsApp, Discord and calls behind one message store.
+use crate::{automations, core::{clip, new_id, now, Core, Ctx}, files, phone, providers::checked, tools::untrusted, whatsapp};
 use anyhow::{bail, Context, Result};
 use lettre::{message::{header::ContentType, Attachment, MultiPart, SinglePart}, transport::smtp::authentication::Credentials, AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use mailparse::MailHeaderMap;
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, time::Duration};
 
 pub const CHANNELS: [&str; 4] = ["email", "telegram", "whatsapp", "discord"];
-const MAX_ATTACHMENT: usize = 25_000_000;
+pub const MAX_ATTACHMENT: usize = 25_000_000;
 
 #[derive(Default)]
 pub struct Incoming {
@@ -24,13 +24,16 @@ pub struct Incoming {
 
 /// Stores a message once. New ones notify and trigger automations.
 pub fn store(core: &Core, m: Incoming) -> Result<bool> {
+    // Written by the user on another device.
+    let mine = m.sender == "me";
     let contact = core.one("SELECT contact_id FROM contact_handles WHERE channel=? AND address=?", &[&m.channel, &m.sender.to_lowercase()])?.and_then(|c| c["contact_id"].as_i64());
-    let n = core.exec("INSERT OR IGNORE INTO comms(channel,external_id,thread,sender,recipient,subject,body,direction,attachments,contact_id,ts) VALUES(?,?,?,?,?,?,?,'in',?,?,?)",
-        &[&m.channel, &m.external_id, &m.thread, &m.sender, &m.recipient, &m.subject, &m.body, &json!(m.attachments).to_string(), &contact, &m.ts])?;
+    let n = core.exec("INSERT OR IGNORE INTO comms(channel,external_id,thread,sender,recipient,subject,body,direction,attachments,contact_id,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        &[&m.channel, &m.external_id, &m.thread, &m.sender, &m.recipient, &m.subject, &m.body, &if mine { "out" } else { "in" }, &json!(m.attachments).to_string(), &contact, &m.ts])?;
     if n == 1 {
         core.changed("comms");
-        if m.ts > now() - 86400 {
-            core.notify(&format!("{}: {}", m.channel, m.sender), if m.subject.is_empty() { &m.body } else { &m.subject });
+        if m.ts > now() - 86400 && !mine && !m.thread.ends_with("@g.us") {
+            // The phone already rings for WhatsApp.
+            if m.channel != "whatsapp" { core.notify(&format!("{}: {}", m.channel, m.sender), if m.subject.is_empty() { &m.body } else { &m.subject }); }
             automations::fire(core, "message.received", &format!("{} from {}\n{}\n{}", m.channel, m.sender, m.subject, clip(&m.body, 3000)));
         }
     }
@@ -38,7 +41,7 @@ pub fn store(core: &Core, m: Incoming) -> Result<bool> {
 }
 
 /// Saves a received file under the workspace with a harmless name.
-fn save_attachment(core: &Core, channel: &str, name: &str, bytes: &[u8]) -> Result<Value> {
+pub fn save_attachment(core: &Core, channel: &str, name: &str, bytes: &[u8]) -> Result<Value> {
     if bytes.len() > MAX_ATTACHMENT {
         bail!("attachment is larger than 25 MB");
     }
@@ -190,7 +193,7 @@ async fn sync_email(core: &Ctx) -> Result<usize> {
 async fn send_email(core: &Core, m: &Outgoing) -> Result<String> {
     let cfg = core.setting("email");
     let from = cfg["address"].as_str().unwrap_or("");
-    let id = format!("<{}@velatura.local>", uuid::Uuid::new_v4());
+    let id = format!("<{}@lunaria.local>", uuid::Uuid::new_v4());
     let mut b = lettre::Message::builder().from(from.parse().context("your email address is not valid")?).subject(&m.subject).message_id(Some(id.clone()));
     for to in m.to.split([',', ';']).map(str::trim).filter(|t| !t.is_empty()) {
         b = b.to(to.parse().with_context(|| format!("'{to}' is not a valid email address"))?);
@@ -287,71 +290,6 @@ async fn sync_discord(core: &Core) -> Result<usize> {
     Ok(n)
 }
 
-// ---------------------------------------------------------------- whatsapp
-
-fn graph(core: &Core, path: &str) -> String {
-    match core.setting("whatsapp")["api_version"].as_str().filter(|v| !v.is_empty()) {
-        Some(v) => format!("https://graph.facebook.com/{v}/{path}"),
-        None => format!("https://graph.facebook.com/{path}"),
-    }
-}
-
-pub fn signature_ok(secret: &str, body: &[u8], header: &str) -> bool {
-    use hmac::Mac;
-    let Some(hex) = header.strip_prefix("sha256=").filter(|h| h.len() == 64 && h.is_ascii()) else { return false };
-    let Ok(sig) = (0..64).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16)).collect::<Result<Vec<u8>, _>>() else { return false };
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length works");
-    mac.update(body);
-    mac.verify_slice(&sig).is_ok()
-}
-
-async fn whatsapp_incoming(core: &Core, v: &Value) -> Result<()> {
-    for val in v["entry"].as_array().into_iter().flatten().flat_map(|e| e["changes"].as_array().cloned().unwrap_or_default()).map(|c| c["value"].clone()) {
-        for m in val["messages"].as_array().into_iter().flatten() {
-            let kind = text_of(&m["type"]);
-            let mut files = Vec::new();
-            if let Some(id) = m[&kind]["id"].as_str() {
-                let token = core.secrets.require("whatsapp")?;
-                let got = async {
-                    let info: Value = checked(core.http.get(graph(core, id)).bearer_auth(&token).send().await).await?.json().await?;
-                    save_attachment(core, "whatsapp", m[&kind]["filename"].as_str().unwrap_or(&kind), &body_bytes(checked(core.http.get(text_of(&info["url"])).bearer_auth(&token).send().await).await?).await?)
-                }.await;
-                files.push(got.unwrap_or_else(|e| json!({ "name": kind, "error": format!("{e:#}") })));
-            }
-            let from = text_of(&m["from"]);
-            let body = m["text"]["body"].as_str().or(m[&kind]["caption"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("[{kind}]"));
-            store(core, Incoming { channel: "whatsapp", external_id: text_of(&m["id"]), thread: from.clone(), sender: from, recipient: "me".into(), subject: String::new(), body, ts: m["timestamp"].as_str().and_then(|t| t.parse().ok()).unwrap_or_else(now), attachments: files })?;
-        }
-    }
-    Ok(())
-}
-
-/// Meta delivers WhatsApp messages only to a public HTTPS address, so this local listener needs a tunnel in front.
-pub async fn webhook(core: Ctx) -> Result<()> {
-    use axum::{body::Bytes, extract::{Query, State}, http::{HeaderMap, StatusCode}, routing::get};
-    use std::collections::HashMap;
-    async fn verify(State(core): State<Ctx>, Query(q): Query<HashMap<String, String>>) -> (StatusCode, String) {
-        let want = core.secrets.get("whatsapp_verify").ok().flatten().filter(|s| !s.is_empty());
-        if want.is_some() && q.get("hub.verify_token") == want.as_ref() { (StatusCode::OK, q.get("hub.challenge").cloned().unwrap_or_default()) } else { (StatusCode::FORBIDDEN, String::new()) }
-    }
-    async fn receive(State(core): State<Ctx>, h: HeaderMap, body: Bytes) -> StatusCode {
-        let sig = h.get("x-hub-signature-256").and_then(|v| v.to_str().ok()).unwrap_or("");
-        match core.secrets.get("whatsapp_app_secret").ok().flatten() {
-            Some(s) if !s.is_empty() && signature_ok(&s, &body, sig) => {}
-            _ => return StatusCode::FORBIDDEN,
-        }
-        let Ok(v) = serde_json::from_slice::<Value>(&body) else { return StatusCode::BAD_REQUEST };
-        match whatsapp_incoming(&core, &v).await {
-            Ok(()) => StatusCode::OK,
-            Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        }
-    }
-    let port = core.setting("whatsapp")["webhook_port"].as_u64().unwrap_or(8787) as u16;
-    let app = axum::Router::new().route("/webhook", get(verify).post(receive)).with_state(core);
-    let l = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.with_context(|| format!("port {port} is in use"))?;
-    Ok(axum::serve(l, app).await?)
-}
-
 // ---------------------------------------------------------------- sending
 
 #[derive(Default)]
@@ -402,7 +340,7 @@ fn outgoing(core: &Core, a: &Value) -> Result<Outgoing> {
         bail!("the message is empty");
     }
     if m.thread.is_empty() {
-        m.thread = m.to.clone();
+        m.thread = if m.channel == "whatsapp" { whatsapp::chat(&m.to)? } else { m.to.clone() };
     }
     Ok(m)
 }
@@ -445,25 +383,7 @@ async fn deliver(core: &Core, m: &Outgoing) -> Result<String> {
             let v: Value = checked(core.http.post(format!("{DISCORD}/channels/{}/messages", m.to)).header("authorization", format!("Bot {}", core.secrets.require("discord")?)).multipart(form).send().await).await?.json().await?;
             Ok(text_of(&v["id"]))
         }
-        _ => {
-            let (token, phone) = (core.secrets.require("whatsapp")?, text_of(&core.setting("whatsapp")["phone_number_id"]));
-            let to: String = m.to.chars().filter(char::is_ascii_digit).collect();
-            let mut bodies = Vec::new();
-            if !m.body.trim().is_empty() {
-                bodies.push(json!({ "messaging_product": "whatsapp", "to": to, "type": "text", "text": { "body": m.body } }));
-            }
-            for (f, part) in m.files.iter().zip(parts(m)?) {
-                let form = reqwest::multipart::Form::new().text("messaging_product", "whatsapp").part("file", part.mime_str(mime(f))?);
-                let v: Value = checked(core.http.post(graph(core, &format!("{phone}/media"))).bearer_auth(&token).multipart(form).send().await).await?.json().await?;
-                bodies.push(json!({ "messaging_product": "whatsapp", "to": to, "type": "document", "document": { "id": v["id"], "filename": file_name(f) } }));
-            }
-            let mut id = String::new();
-            for b in bodies {
-                let v: Value = checked(core.http.post(graph(core, &format!("{phone}/messages"))).bearer_auth(&token).json(&b).send().await).await.context("WhatsApp (free-form messages work only within 24 hours of the contact's last message)")?.json().await?;
-                id = text_of(&v["messages"][0]["id"]);
-            }
-            Ok(id)
-        }
+        _ => whatsapp::send(core, if m.thread.contains('@') { &m.thread } else { &m.to }, &m.body, &m.files, mime).await,
     }
 }
 
@@ -549,43 +469,10 @@ pub async fn tool(core: &Ctx, name: &str, a: &Value) -> Result<String> {
         }
         "comms_draft" => Ok(format!("Draft {} saved.", insert(core, &outgoing(core, a)?, "draft", "draft")?)),
         "comms_send" => send(core, a).await,
-        "call_start" => call(core, "dial", a["address"].as_str().unwrap_or("")).await,
-        "call_control" => call(core, a["action"].as_str().unwrap_or(""), "").await,
+        "call_start" => phone::dial(core, a["address"].as_str().unwrap_or(""), a["purpose"].as_str().unwrap_or("")).await,
+        "call_control" => if a["action"] == "hangup" { phone::hang_up(core).await } else { Ok(phone::status(core).to_string()) },
         _ => bail!("unknown tool"),
     }
-}
-
-// ---------------------------------------------------------------- calls
-
-pub async fn call(core: &Core, action: &str, address: &str) -> Result<String> {
-    if !address.is_empty() && (address.starts_with('-') || !address.chars().all(|c| c.is_alphanumeric() || "+@.:_-*#".contains(c))) {
-        bail!("'{address}' is not a valid SIP address or number");
-    }
-    let bin = core.setting("sip")["command"].as_str().unwrap_or("linphonecsh").to_string();
-    if which(&bin).is_none() {
-        if action != "dial" {
-            bail!("answering and hanging up needs Linphone's command line tools (package linphone-cli)");
-        }
-        let uri = if address.starts_with("sip:") { address.to_string() } else { format!("sip:{address}") };
-        crate::desktop::open(core, &uri)?;
-        return Ok("Handed to the computer's default calling app. Velatura cannot see whether the call connected.".into());
-    }
-    let args: Vec<&str> = match action {
-        "dial" if !address.is_empty() => vec!["dial", address],
-        "answer" => vec!["generic", "answer"],
-        "hangup" => vec!["hangup"],
-        "status" => vec!["status", "hook"],
-        _ => bail!("action must be answer, hangup or status"),
-    };
-    let run = |args: Vec<String>| { let mut c = tokio::process::Command::new(&bin); c.args(args); crate::sandbox::run(c, None, Duration::from_secs(20)) };
-    // Starts the Linphone daemon with the user's saved account; harmless when it is already running.
-    let _ = run(vec!["init".into()]).await;
-    let o = run(args.into_iter().map(String::from).collect()).await?;
-    if action == "dial" {
-        core.exec("INSERT INTO comms(channel,external_id,thread,sender,recipient,body,direction,status,unread,ts) VALUES('call',?,?,'me',?,'Call started','out','sent',0,?)", &[&new_id(), &address, &address, &now()])?;
-        core.changed("comms");
-    }
-    Ok(format!("{} (exit code {})", o.text.trim(), o.code))
 }
 
 #[cfg(test)]
@@ -605,15 +492,6 @@ mod tests {
         assert_eq!(f[0].1, b"hi");
     }
 
-    #[test]
-    fn webhook_signature() {
-        // HMAC-SHA256("key", "The quick brown fox jumps over the lazy dog")
-        let sig = "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8";
-        let body = b"The quick brown fox jumps over the lazy dog";
-        assert!(signature_ok("key", body, sig));
-        assert!(!signature_ok("key2", body, sig) && !signature_ok("key", b"x", sig) && !signature_ok("key", body, "") && !signature_ok("key", body, "sha256=zz"));
-    }
-
     #[tokio::test]
     async fn store_draft_send_failure() {
         let d = tempfile::tempdir().unwrap();
@@ -628,7 +506,7 @@ mod tests {
         assert!(send(&core, &json!({ "draft_id": 2 })).await.is_err(), "email is not configured");
         let r = core.one("SELECT direction,status FROM comms WHERE id=2", &[]).unwrap().unwrap();
         assert!(r["direction"] == "draft" && r["status"].as_str().unwrap().starts_with("failed"));
-        assert!(call(&core, "dial", "-x; rm").await.is_err());
+        assert!(phone::dial(&core, "-x; rm", "").await.is_err());
     }
 
     /// Needs a mail server on localhost (465 and 993); docs/TESTING.md has the command.

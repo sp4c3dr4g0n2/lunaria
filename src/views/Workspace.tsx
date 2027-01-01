@@ -24,7 +24,7 @@ export default function Workspace() {
   const past = (runs ?? []).filter((r) => r.status !== "running");
 
   return (
-    <Page title="Workspace" about="What is happening now, and everything Velatura has done." actions={<button className="primary" onClick={() => setAdding(true)}>New background task</button>}>
+    <Page title="Workspace" about="What is happening now, and everything Lunaria has done." actions={<button className="primary" onClick={() => setAdding(true)}>New background task</button>}>
       <div className="split-even">
         <section className="card">
           <h2>Next up</h2>

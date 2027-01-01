@@ -36,7 +36,7 @@ async fn get(url: &str) -> Result<reqwest::Response> {
             bail!("{host} is a local or private address, which web_fetch may not reach");
         }
         let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).no_proxy().resolve_to_addrs(&host, &addrs)
-            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (compatible; Velatura/0.1)").timeout(Duration::from_secs(30)).build()?;
+            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (compatible; Lunaria/0.1)").timeout(Duration::from_secs(30)).build()?;
         let r = http.get(url.clone()).header("accept", "text/html,text/plain,application/json;q=0.9,*/*;q=0.5").send().await.map_err(|e| anyhow::anyhow!("could not load {host}: {}", e.without_url()))?;
         if r.status().is_redirection() {
             let to = r.headers().get("location").and_then(|v| v.to_str().ok()).context("redirect without a target")?;

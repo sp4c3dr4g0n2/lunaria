@@ -1,4 +1,4 @@
-import { AlarmClock, AudioLines, Brain, BriefcaseBusiness, CalendarDays, ChartNoAxesCombined, Folder, ListChecks, type LucideIcon, Mail, MessageCircle, PanelLeft, PanelsTopLeft, Settings as Gear, ShieldAlert, Wrench } from "lucide-react";
+import { LayoutGrid, AlarmClock, AudioLines, Brain, BriefcaseBusiness, CalendarDays, ChartNoAxesCombined, Folder, ListChecks, type LucideIcon, Mail, MessageCircle, PanelLeft, PanelsTopLeft, Settings as Gear, ShieldAlert, Wrench } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { call, type Row, useEvent } from "./api";
 import { type App as Ctx, AppContext, useAction } from "./ui";
@@ -38,6 +38,7 @@ const VIEWS: Record<string, [string, LucideIcon, () => React.ReactNode]> = {
 export default function App() {
   const [state, setState] = useState<Row>();
   const [view, setView] = useState<[string, any]>(["assistant", undefined]);
+  const [all, setAll] = useState(false);
   const [narrow, setNarrow] = useState(localStorage.sidebar === "narrow");
   const [toasts, setToasts] = useState<{ id: number; text: string; bad?: boolean }[]>([]);
   const [failed, setFailed] = useState("");
@@ -71,7 +72,7 @@ export default function App() {
     ask: (text) => { go("assistant"); call("send", { text }).catch((e) => toast(e.message, true)); },
   } : null, [state, go, toast, view, load]);
 
-  if (!app || !state) return <div className="boot">{failed ? <><h1>Velatura could not start</h1><p>{failed}</p><button onClick={load}>Try again</button></> : <i className="presence working" />}</div>;
+  if (!app || !state) return <div className="boot">{failed ? <><h1>Lunaria could not start</h1><p>{failed}</p><button onClick={load}>Try again</button></> : <i className="presence working" />}</div>;
   const View = VIEWS[view[0]][2];
   const mic = state.blackbox.microphone_open;
   const fold = () => { localStorage.sidebar = narrow ? "wide" : "narrow"; setNarrow(!narrow); };
@@ -81,13 +82,13 @@ export default function App() {
       <div className="field-light" aria-hidden />
       {!state.settings.onboarded ? <Onboarding /> : (
         <div className={narrow ? "shell narrow" : "shell"}>
-          <nav className="sidebar glass" aria-label="Sections">
+          <nav className={all ? "sidebar glass all" : "sidebar glass"} aria-label="Sections">
             <div className="brand">
               <i className={`presence ${state.running.length ? "working" : ""}`} aria-hidden />
-              <b>Velatura</b>
+              <b>Lunaria</b>
               <button className="icon" aria-label={narrow ? "Expand sidebar" : "Collapse sidebar"} title={narrow ? "Expand" : "Collapse"} onClick={fold}><PanelLeft size={18} /></button>
             </div>
-            <ul>
+            <ul onClick={() => setAll(false)}>
               {Object.entries(VIEWS).map(([k, [name, Icon]]) => (
                 <li key={k} className={k === "settings" ? "last" : ""}>
                   <button aria-current={view[0] === k ? "page" : undefined} title={narrow ? name : undefined} onClick={() => go(k)}>
@@ -97,6 +98,7 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            <button className="more" aria-expanded={all} onClick={() => setAll(!all)}><LayoutGrid size={20} /><span>Menu</span></button>
             {mic && (
               <button className="recording" onClick={() => go("blackbox")} title="The microphone is on. Open Black Box.">
                 <i /><span>{state.live ? "Live conversation" : "Microphone on"}</span>

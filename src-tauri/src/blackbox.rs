@@ -131,7 +131,7 @@ pub fn after_wake(text: &str, phrase: &str) -> Option<String> {
     (0..t.len()).flat_map(|i| [p.len(), p.len() + 1, p.len().max(2) - 1].map(|n| (i, i + n))).filter(|(i, j)| j > i && *j <= t.len())
         .find(|(i, j)| {
             let said = t[*i..*j].concat();
-            // The first word must match closely, or "the velatura" would count as "hey velatura".
+            // The first word must match closely, or "the lunaria" would count as "hey lunaria".
             distance(&said, &want) * 5 <= want.chars().count() && distance(&said.chars().take(p[0].chars().count()).collect::<String>(), &p[0]) <= 1
         }).map(|(_, j)| t[j..].join(" "))
 }
@@ -503,8 +503,8 @@ fn woken(core: &Ctx, command: String) {
     let core = core.clone();
     tokio::spawn(async move {
         match Box::pin(crate::agent::run(&core, crate::agent::Request { conv: "main".into(), text, kind: "voice".into(), ..Default::default() })).await {
-            Ok(answer) => core.notify("Velatura", &answer),
-            Err(e) => core.notify("Velatura", &format!("{e:#}")),
+            Ok(answer) => core.notify("Lunaria", &answer),
+            Err(e) => core.notify("Lunaria", &format!("{e:#}")),
         }
     });
 }
@@ -592,11 +592,11 @@ mod tests {
 
     #[test]
     fn wake_phrase() {
-        let w = |t| after_wake(t, "hey velatura");
-        assert_eq!(w("Hey, Velatura! What's next?").as_deref(), Some("what s next"));
-        assert_eq!(w("so hey velaturas call Anna").as_deref(), Some("call anna"));
-        assert_eq!(w("Hey vela tura, hello").as_deref(), Some("hello"));
-        assert_eq!((w("the velatura said hey"), w("hey everyone"), w("")), (None, None, None));
+        let w = |t| after_wake(t, "hey lunaria");
+        assert_eq!(w("Hey, Lunaria! What's next?").as_deref(), Some("what s next"));
+        assert_eq!(w("so hey lunarias call Anna").as_deref(), Some("call anna"));
+        assert_eq!(w("Hey luna ria, hello").as_deref(), Some("hello"));
+        assert_eq!((w("the lunaria said hey"), w("hey everyone"), w("")), (None, None, None));
         assert_eq!(after_wake("anything", ""), None);
     }
 }

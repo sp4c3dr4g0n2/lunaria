@@ -12,8 +12,11 @@ pub mod dashboards;
 pub mod desktop;
 pub mod files;
 pub mod keys;
+pub mod line;
 pub mod live;
+pub mod browser;
 pub mod mcp;
+pub mod phone;
 pub mod plugins;
 pub mod policy;
 pub mod providers;
@@ -24,6 +27,7 @@ pub mod selfdev;
 pub mod telegram;
 pub mod tools;
 pub mod web;
+pub mod whatsapp;
 pub mod work;
 pub mod remote;
 
@@ -36,17 +40,12 @@ pub fn background(core: &core::Ctx) {
     tokio::spawn(comms::poller(core.clone()));
     tokio::spawn(telegram::serve(core.clone()));
     tokio::spawn(remote::serve(core.clone()));
+    tokio::spawn(phone::serve(core.clone()));
+    tokio::spawn(whatsapp::serve(core.clone()));
     let c = core.clone();
     tokio::spawn(async move { mcp::connect_all(&c).await });
     let c = core.clone();
-    // The port opens only when WhatsApp is turned on; a change applies after a restart.
-    if core.setting("whatsapp")["enabled"] == true { tokio::spawn(async move {
-        if let Err(e) = comms::webhook(c.clone()).await {
-            c.notify("WhatsApp receiver stopped", &format!("{e:#}"));
-        }
-    }); }
-    let c = core.clone();
-    tokio::spawn(async move { let _ = providers::refresh(&c).await; });
+    tokio::spawn(async move { let _ = providers::refresh(&c).await; providers::prove(&c).await; });
 }
 
 #[tauri::command]
@@ -70,7 +69,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![call])
         .setup(|app| {
             let data = app.path().app_data_dir()?;
-            let workspace = app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Velatura");
+            let documents = app.path().document_dir().or_else(|_| app.path().home_dir())?;
+            // The app was called Velatura before. Its folders, database and keyring entries keep that name, so nothing is lost.
+            let workspace = Some(documents.join("Velatura")).filter(|p| p.exists()).unwrap_or_else(|| documents.join("Lunaria"));
             let core = core::Core::open(&data, &workspace, secrets::Secrets::keyring())?;
             automations::seed(&core)?;
             plugins::seed(&core)?;
@@ -80,11 +81,11 @@ pub fn run() {
 
             let it = core.setting("language") == "it";
             let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-            let menu = Menu::with_items(app, &[&item("open", if it { "Apri Velatura" } else { "Open Velatura" })?, &item("mic", if it { "Spegni il microfono e cancella l'audio" } else { "Turn microphone off and clear audio" })?, &item("quit", if it { "Esci" } else { "Quit" })?])?;
+            let menu = Menu::with_items(app, &[&item("open", if it { "Apri Lunaria" } else { "Open Lunaria" })?, &item("mic", if it { "Spegni il microfono e cancella l'audio" } else { "Turn microphone off and clear audio" })?, &item("quit", if it { "Esci" } else { "Quit" })?])?;
             let icon = app.default_window_icon().ok_or("no icon")?;
             let icon = tauri::image::Image::new_owned(icon.rgba().to_vec(), icon.width(), icon.height());
             let c = core.clone();
-            let tray = TrayIconBuilder::new().icon(icon.clone()).tooltip("Velatura").menu(&menu).on_menu_event(move |app, e| match e.id.as_ref() {
+            let tray = TrayIconBuilder::new().icon(icon.clone()).tooltip("Lunaria").menu(&menu).on_menu_event(move |app, e| match e.id.as_ref() {
                 "open" => show(app),
                 "mic" => { live::stop(&c); blackbox::stop(&c); }
                 _ => app.exit(0),
@@ -108,7 +109,7 @@ pub fn run() {
                     }
                     if ev["kind"] == "restart" {
                         // The launcher picks the newest version; a plain restart would start this one again.
-                        match std::env::var_os("VELATURA_LAUNCHER") {
+                        match std::env::var_os("LUNARIA_LAUNCHER") {
                             Some(l) => { let _ = std::process::Command::new("sh").args(["-c", "sleep 2; exec \"$0\""]).arg(l).spawn(); handle.exit(0); }
                             None => handle.restart(),
                         }
@@ -117,7 +118,7 @@ pub fn run() {
                         open = !open;
                         // The tray shows an open microphone even when the window is closed.
                         let _ = tray.set_icon(Some(if open { marked(&icon) } else { icon.clone() }));
-                        let _ = tray.set_tooltip(Some(if open { "Velatura - microphone on" } else { "Velatura" }));
+                        let _ = tray.set_tooltip(Some(if open { "Lunaria - microphone on" } else { "Lunaria" }));
                         let _ = tray.set_title(open.then_some("● REC"));
                     }
                     let _ = handle.emit("core", ev);
@@ -136,9 +137,9 @@ pub fn run() {
         })
         .build(tauri::generate_context!());
     match app {
-        Ok(app) => app.run(|_, _| {}),
+        Ok(app) => app.run(|_, e| if let tauri::RunEvent::Exit = e { remote::close() }),
         Err(e) => {
-            eprintln!("Velatura could not start: {e}");
+            eprintln!("Lunaria could not start: {e}");
             std::process::exit(1);
         }
     }

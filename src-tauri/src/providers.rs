@@ -3,6 +3,7 @@ use crate::core::{clip, Core};
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use base64::Engine;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -237,6 +238,15 @@ pub async fn refresh(core: &Core) -> Result<Value> {
     Ok(json!({ "models": all, "errors": errors }))
 }
 
+/// Tests the models the user chose, once, where their abilities are unknown.
+pub async fn prove(core: &Core) {
+    let routing = core.setting("routing");
+    let chosen: Vec<&str> = routing["by_kind"].as_object().into_iter().flat_map(|o| o.values()).chain([&routing["pinned"]]).filter_map(Value::as_str).collect();
+    for m in models(core).iter().filter(|m| m.vision.is_none() && chosen.contains(&m.key().as_str())) {
+        let _ = probe(core, &m.key()).await;
+    }
+}
+
 pub fn update_model(core: &Core, key: &str, f: impl FnOnce(&mut Model)) -> Result<()> {
     let mut all = models(core);
     if let Some(m) = all.iter_mut().find(|m| m.key() == key) {
@@ -254,17 +264,28 @@ pub async fn probe(core: &Core, key: &str) -> Result<Value> {
     let ask = Msg { role: "user".into(), content: "Call the report_number tool with value 7. Do not answer in text.".into(), ..Default::default() };
     let t = std::time::Instant::now();
     let r = chat(core, &model, "Use the tools you are given.", std::slice::from_ref(&ask), &[spec], &mut |_| {}).await;
+    let seconds = t.elapsed().as_secs_f64();
     let (ok, note) = match &r {
         Ok(r) => (r.tool_calls.iter().any(|c| c.name == "report_number" && (c.args["value"] == 7 || c.args["value"] == "7")), clip(&r.content, 200)),
         // Only a rejected request says something about the model; an outage or a bad key does not.
         Err(e) if e.downcast_ref::<ProviderError>().is_some_and(|p| p.status == Some(400) && !p.message.to_lowercase().contains("key")) => (false, format!("{e:#}")),
         Err(e) => bail!("{e:#}"),
     };
+    // Models without sight would otherwise hand every picture to another, perhaps much slower one.
+    let look = Msg { role: "user".into(), content: "Which number is in the picture? Answer with digits.".into(),
+        images: vec![format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(include_bytes!("probe.png")))], ..Default::default() };
+    let sees = match chat(core, &model, "Answer briefly.", &[look], &[], &mut |_| {}).await {
+        // Spoken answers are written with spaces or commas between the digits.
+        Ok(r) => Some(r.content.chars().filter(char::is_ascii_digit).collect::<String>().contains("4719")),
+        Err(e) if e.downcast_ref::<ProviderError>().is_some_and(|p| p.status == Some(400)) => Some(false),
+        Err(_) => None,
+    };
     update_model(core, key, |m| {
         m.tools = Some(ok);
-        m.latency = Some(t.elapsed().as_secs_f64());
+        m.vision = sees.or(m.vision);
+        m.latency = Some(seconds);
     })?;
-    Ok(json!({ "tools": ok, "seconds": t.elapsed().as_secs_f64(), "note": note }))
+    Ok(json!({ "tools": ok, "vision": sees, "seconds": seconds, "note": note }))
 }
 
 // ---------------------------------------------------------------- routing
@@ -275,6 +296,10 @@ pub struct Need {
     pub vision: bool,
     pub tools: bool,
     pub sensitive: bool,
+}
+
+pub fn sees(core: &Core) -> bool {
+    models(core).iter().any(|m| m.vision == Some(true) && m.tools == Some(true))
 }
 
 pub fn assess(text: &str, images: bool, tools: bool) -> Need {

@@ -21,7 +21,7 @@ export default function Onboarding() {
   });
   const steps = [
     <>
-      <h1>Welcome to Velatura</h1>
+      <h1>Welcome to Lunaria</h1>
       <p>An assistant that does the work: messages, calendar, files, research, and whole businesses. It runs on this computer, and your data stays here unless you choose a cloud model.</p>
       <Field label="What should I call you?"><input value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={60} /></Field>
       <Field label="Language"><Segmented label="Language" value={/^it/i.test(state.settings.language) ? "it" : state.settings.language ? "en" : ""} onChange={(v) => run(() => set("language", v))} options={[["", "Same as system"], ["it", "Italiano"], ["en", "English"]]} /></Field>

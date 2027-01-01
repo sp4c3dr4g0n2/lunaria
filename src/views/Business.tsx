@@ -20,7 +20,7 @@ export default function Business() {
     <Page title="Business" about="Find an idea, check it against evidence, then plan and run it." actions={<><button onClick={() => setAdd(true)}>Add my own</button><button className="primary" onClick={() => setIdea(true)}><Dices size={17} /> Random generate business</button></>}>
       {error && <p className="error">{error}</p>}
       {working.map((r: Row) => <button key={r.id} className="banner" onClick={() => go("workspace")}><i className="presence working" />Researching a new business, started {when(r.started)}. You can keep working.</button>)}
-      {data && !data.length && !working.length && <Empty icon={<BriefcaseBusiness size={28} />} title="No businesses yet">Generate one and Velatura researches the market, competitors, suppliers and costs, then writes the plan, the website and the roadmap.</Empty>}
+      {data && !data.length && !working.length && <Empty icon={<BriefcaseBusiness size={28} />} title="No businesses yet">Generate one and Lunaria researches the market, competitors, suppliers and costs, then writes the plan, the website and the roadmap.</Empty>}
       <ul className="tiles">
         {data?.map((b) => (
           <li key={b.id}><button className="card tile" onClick={() => setId(b.id)}>
@@ -33,7 +33,7 @@ export default function Business() {
       {idea && (
         <Modal title="Random generate business" onClose={() => setIdea(false)}>
           <form onSubmit={submit((v) => run(() => call("business_generate", v), "Research started. The report will appear in the conversation.").then((r) => r && setIdea(false)))}>
-            <p>Velatura picks a field at random, compares ideas, researches the best one and prepares everything up to launch. It does not register, buy or publish anything.</p>
+            <p>Lunaria picks a field at random, compares ideas, researches the best one and prepares everything up to launch. It does not register, buy or publish anything.</p>
             <Field label="Wishes (optional)" hint="Budget, place, skills, hours per week, or things to avoid."><textarea name="hint" rows={4} autoFocus /></Field>
             {state.settings.search.engine === "duckduckgo" && <p className="muted">Research needs many searches, and DuckDuckGo often refuses them. A Brave Search key or your own SearXNG gives more verified facts. <button type="button" className="quiet" onClick={() => go("settings", "advanced")}>Set up search</button></p>}
             <footer><button className="primary" disabled={busy}><Dices size={16} /> Generate</button></footer>

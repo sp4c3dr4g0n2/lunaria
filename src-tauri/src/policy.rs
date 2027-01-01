@@ -46,6 +46,10 @@ pub fn decide(mode: &str, overrides: &Value, tool: &str, risk: Risk, tainted: bo
     if over == "deny" {
         return Decision::Deny;
     }
+    // The user gave up every question, also about money and after reading outside content. Only their own "ask" remains.
+    if mode == "full" && over != "ask" {
+        return Decision::Allow;
+    }
     if over == "ask" || risk == Risk::Financial {
         return Decision::Ask;
     }
@@ -100,6 +104,11 @@ mod tests {
         assert_eq!(decide("auto", &none, "t", Risk::Exec, true), Decision::Ask);
         for r in [Risk::External, Risk::Destructive, Risk::Financial] {
             assert_eq!(decide("auto", &none, "t", r, false), Decision::Ask);
+        }
+        for r in [Risk::Exec, Risk::External, Risk::Destructive, Risk::Financial] {
+            assert_eq!(decide("full", &none, "t", r, true), Decision::Allow);
+            assert_eq!(decide("full", &json!({ "t": "ask" }), "t", r, true), Decision::Ask);
+            assert_eq!(decide("full", &json!({ "t": "deny" }), "t", r, true), Decision::Deny);
         }
         let allow = json!({ "t": "allow" });
         assert_eq!(decide("ask", &allow, "t", Risk::External, false), Decision::Allow);

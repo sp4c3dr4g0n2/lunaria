@@ -25,7 +25,7 @@ export default function Tasks() {
         <Plus size={17} /><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a task" aria-label="Add a task" disabled={busy} />
       </form>
       {error && <p className="error">{error}</p>}
-      {data && !rows.length && <Empty icon={<ListChecks size={28} />} title={show === "open" ? "Nothing to do" : "Nothing done yet"}>{show === "open" && "Add a task above, or ask Velatura to find commitments in your messages."}</Empty>}
+      {data && !rows.length && <Empty icon={<ListChecks size={28} />} title={show === "open" ? "Nothing to do" : "Nothing done yet"}>{show === "open" && "Add a task above, or ask Lunaria to find commitments in your messages."}</Empty>}
       {groups.filter((g) => g[1].length).map(([name, list]) => (
         <section key={name}>
           {name && <h2 className={name === "Overdue" ? "bad-text" : ""}>{name}</h2>}

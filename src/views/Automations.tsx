@@ -22,7 +22,7 @@ export default function Automations() {
   const [edit, setEdit] = useState<Row>();
   const [run] = useAction();
   return (
-    <Page title="Automations" about="Work that Velatura starts by itself, at a time or when something happens. Nothing runs while the app is closed." actions={<button className="primary" onClick={() => setEdit({ trigger: { type: "cron", expr: "0 8 * * *" } })}>New automation</button>}>
+    <Page title="Automations" about="Work that Lunaria starts by itself, at a time or when something happens. Nothing runs while the app is closed." actions={<button className="primary" onClick={() => setEdit({ trigger: { type: "cron", expr: "0 8 * * *" } })}>New automation</button>}>
       {error && <p className="error">{error}</p>}
       {data && !data.length && <Empty icon={<AlarmClock size={28} />} title="No automations" />}
       <ul className="rows">
@@ -68,7 +68,7 @@ function Editor({ a, onClose }: { a: Row; onClose: () => void }) {
           {kind === "cron" && <Field label="Expression" hint="Minute, hour, day, month, weekday"><input name="expr" defaultValue={a.trigger.expr} required /></Field>}
           {kind === "event" && <><Field label="When"><select name="event" defaultValue={a.trigger.event}>{Object.entries(EVENTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field><Field label="Only if it contains"><input name="contains" defaultValue={a.trigger.contains} /></Field></>}
         </div>
-        <Field label="What should Velatura do?"><textarea name="prompt" rows={6} defaultValue={a.prompt} required /></Field>
+        <Field label="What should Lunaria do?"><textarea name="prompt" rows={6} defaultValue={a.prompt} required /></Field>
         <footer><button className="primary" disabled={busy}>Save</button></footer>
       </form>
     </Modal>

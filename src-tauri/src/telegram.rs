@@ -90,8 +90,18 @@ async fn say(core: &Core, chat: i64, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Sends the owner a picture given as a data URL.
+pub async fn photo(core: &Core, caption: &str, image: &str) -> Result<()> {
+    let chat = owner(core).context("Telegram is not paired")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(image.split_once(";base64,").context("not a picture")?.1)?;
+    let form = reqwest::multipart::Form::new().text("chat_id", chat.to_string()).text("caption", caption.to_string()).part("photo", reqwest::multipart::Part::bytes(bytes).file_name("picture.jpg"));
+    let base = core.setting("_telegram_api").as_str().unwrap_or("https://api.telegram.org").to_string();
+    providers::checked(core.http.post(format!("{base}/bot{}/sendPhoto", core.secrets.require("telegram")?)).multipart(form).send().await).await?;
+    Ok(())
+}
+
 async fn open_button(core: &Core, chat: i64, url: &str) -> Result<()> {
-    api(core, "sendMessage", json!({ "chat_id": chat, "text": "Velatura", "reply_markup": { "inline_keyboard": [[{ "text": if italian(core) { "Apri" } else { "Open" }, "web_app": { "url": url } }]] } })).await.map(|_| ())
+    api(core, "sendMessage", json!({ "chat_id": chat, "text": "Lunaria", "reply_markup": { "inline_keyboard": [[{ "text": if italian(core) { "Apri" } else { "Open" }, "web_app": { "url": url } }]] } })).await.map(|_| ())
 }
 
 async fn update(core: &Ctx, u: &Value) -> Result<()> {
@@ -238,7 +248,7 @@ async fn forward(core: Ctx) {
                         told = true;
                         let _ = open_button(&core, chat, url).await;
                     }
-                    api(&core, "setChatMenuButton", json!({ "chat_id": chat, "menu_button": { "type": "web_app", "text": "Velatura", "web_app": { "url": url } } })).await.map(|_| ())
+                    api(&core, "setChatMenuButton", json!({ "chat_id": chat, "menu_button": { "type": "web_app", "text": "Lunaria", "web_app": { "url": url } } })).await.map(|_| ())
                 }
                 None => api(&core, "setChatMenuButton", json!({ "chat_id": chat, "menu_button": { "type": "commands" } })).await.map(|_| ()),
             },
@@ -272,7 +282,8 @@ mod tests {
         core.secrets.set("telegram", "1:x").unwrap();
         let sent: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
         let s2 = sent.clone();
-        let web = axum::Router::new().fallback(move |uri: axum::http::Uri, axum::Json(b): axum::Json<Value>| { let s = s2.clone(); async move {
+        let web = axum::Router::new().fallback(move |uri: axum::http::Uri, b: axum::body::Bytes| { let s = s2.clone(); async move {
+            let b = serde_json::from_slice(&b).unwrap_or_else(|_| json!(String::from_utf8_lossy(&b)));
             s.lock().unwrap().push((uri.path().rsplit('/').next().unwrap().into(), b));
             axum::Json(json!({ "ok": true, "result": {} }))
         } });
@@ -301,6 +312,8 @@ mod tests {
 
         update(&core, &msg(8, "delete everything")).await.unwrap();
         assert!(core.q("SELECT id FROM runs", &[]).unwrap().is_empty() && core.q("SELECT id FROM comms WHERE body='delete everything'", &[]).unwrap().len() == 1);
+        photo(&core, "DP-1", "data:image/jpeg;base64,cGl4ZWxz").await.unwrap();
+        assert!(sent.lock().unwrap().iter().any(|(m, b)| m == "sendPhoto" && ["\r\n7\r\n", "DP-1", "pixels"].iter().all(|p| b.as_str().unwrap().contains(p))), "the picture goes to the owner only");
         // No model exists here, so the owner gets the reason instead of silence.
         update(&core, &msg(7, "ciao")).await.unwrap();
         for _ in 0..50 {

@@ -25,6 +25,8 @@ pub struct Core {
     pub mcp: McpHub,
     pub blackbox: BlackBox,
     pub remote: crate::remote::Remote,
+    pub phone: crate::phone::Phone,
+    pub whatsapp: crate::whatsapp::Link,
 }
 
 pub fn now() -> i64 {
@@ -56,7 +58,7 @@ impl Core {
         let core = Arc::new(Core {
             db: Mutex::new(conn),
             http: reqwest::Client::builder()
-                .user_agent("Velatura/0.1")
+                .user_agent("Lunaria/0.1")
                 .connect_timeout(std::time::Duration::from_secs(15))
                 .read_timeout(std::time::Duration::from_secs(600))
                 .build()?,
@@ -70,6 +72,8 @@ impl Core {
             mcp: Default::default(),
             blackbox: Default::default(),
             remote: Default::default(),
+            phone: Default::default(),
+            whatsapp: Default::default(),
         });
         // A run still marked running belongs to a process that died; it can be resumed from its last checkpoint.
         core.exec("UPDATE runs SET status='interrupted' WHERE status='running'", &[])?;
@@ -79,7 +83,7 @@ impl Core {
     pub fn q(&self, sql: &str, args: &[&dyn ToSql]) -> Result<Vec<Value>> {
         let db = self.db.lock().unwrap();
         let mut st = db.prepare_cached(sql)?;
-        let cols: Vec<String> = st.column_names().iter().map(|c| c.to_string()).collect();
+        let cols: Vec<String> = st.column_names().into_iter().map(str::to_string).collect();
         let rows = st.query_map(args, |r| {
             let mut m = Map::new();
             for (i, c) in cols.iter().enumerate() {
@@ -154,10 +158,10 @@ pub fn default_setting(key: &str) -> Value {
         "email" => json!({ "enabled": false, "address": "", "imap_host": "", "imap_port": 993, "smtp_host": "", "smtp_port": 465 }),
         "telegram" => json!({ "enabled": false, "app": true, "notify": true }),
         "discord" => json!({ "enabled": false, "channels": "" }),
-        "whatsapp" => json!({ "enabled": false, "phone_number_id": "", "api_version": "", "webhook_port": 8787 }),
-        "sip" => json!({ "command": "linphonecsh" }),
+        "whatsapp" => json!({ "enabled": false }),
+        "sip" => json!({ "enabled": false, "address": "", "owner": "" }),
         "blackbox" => json!({ "segment_seconds": 60, "segments": 5, "rate": 16000, "device": "", "wake_enabled": false,
-            "wake_phrase": "hey velatura", "transcribe": false, "preroll_seconds": 30, "vad_threshold": 0.015, "language": "", "model": "base" }),
+            "wake_phrase": "hey lunaria", "transcribe": false, "preroll_seconds": 30, "vad_threshold": 0.015, "language": "", "model": "base" }),
         "live" => json!({ "model": "gemini-3.8-live", "voice": "Kore", "half_duplex": true }),
         "source_dir" => json!(""),
         "self_access" => json!("guarded"),

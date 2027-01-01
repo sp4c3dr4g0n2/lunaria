@@ -8,7 +8,7 @@ const native = "__TAURI_INTERNALS__" in window;
 // Inside Telegram the page gets a signed proof of who opened it, which the server checks on every request.
 const proof = new URLSearchParams(location.hash.slice(1)).get("tgWebAppData") ?? sessionStorage.getItem("proof") ?? "";
 if (proof) sessionStorage.setItem("proof", proof);
-/** True on the phone, where credentials, the microphone and safety settings cannot be changed. */
+/** True inside Telegram. Everything works there; sound and windows are those of the computer. */
 export const remote = !!proof && !native;
 function telegram(type: string, data: Row = {}) {
   const w = window as any;

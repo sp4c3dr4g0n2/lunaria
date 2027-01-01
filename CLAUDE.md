@@ -1,4 +1,4 @@
-# Velatura
+# Lunaria
 
 Tauri 2 desktop app: Rust core (`src-tauri/src`), React UI (`src`), SQLite. Kubuntu first.
 

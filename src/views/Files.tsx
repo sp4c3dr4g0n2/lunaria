@@ -1,7 +1,7 @@
 import { ArrowUp, Database, ExternalLink, File, Folder, FolderPlus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { call, type Row, useData } from "../api";
-import { Empty, Modal, Page, Text, useAction, useApp } from "../ui";
+import { Empty, Field, Modal, Page, submit, Text, useAction, useApp } from "../ui";
 import { size, when } from "../util";
 
 const TEXT = /\.(md|txt|csv|json|ya?ml|toml|html?|css|jsx?|tsx?|py|rs|sh|log|xml|ini|sql|svg)$/i;
@@ -13,6 +13,7 @@ export default function Files() {
   const { data: docs, reload: reloadDocs } = useData<Row[]>("docs");
   const [open, setOpen] = useState<Row>();
   const [query, setQuery] = useState("");
+  const [asking, setAsking] = useState(false);
   const [hits, setHits] = useState<Row[]>();
   const [run, busy] = useAction();
   const indexed = new Set(docs?.map((d) => d.path));
@@ -23,13 +24,23 @@ export default function Files() {
     await reloadDocs();
     toast(`${r.indexed ?? 0} files indexed, ${r.unchanged ?? 0} unchanged, ${r.skipped ?? 0} skipped.`);
   });
+  const share = (folder: string) => run(async () => { await set("file_roots", [...new Set([...state.settings.file_roots, folder])]); setPath(folder); setAsking(false); });
   const addFolder = async () => {
-    const picked = "__TAURI_INTERNALS__" in window ? await (await import("@tauri-apps/api/core")).invoke<string | null>("plugin:dialog|open", { options: { directory: true } }) : prompt("Folder path");
-    if (typeof picked === "string") await run(async () => { await set("file_roots", [...new Set([...state.settings.file_roots, picked])]); setPath(picked); });
+    if (!("__TAURI_INTERNALS__" in window)) return setAsking(true);
+    const picked = await (await import("@tauri-apps/api/core")).invoke<string | null>("plugin:dialog|open", { options: { directory: true } });
+    if (typeof picked === "string") await share(picked);
   };
 
   return (
-    <Page title="Files" about="Your workspace and the folders you share with Velatura." actions={<><button onClick={addFolder}><FolderPlus size={16} /> Share a folder</button><button disabled={busy} onClick={() => index(path)}><Database size={16} /> Index this folder</button></>}>
+    <Page title="Files" about="Your workspace and the folders you share with Lunaria." actions={<><button onClick={addFolder}><FolderPlus size={16} /> Share a folder</button><button disabled={busy} onClick={() => index(path)}><Database size={16} /> Index this folder</button></>}>
+      {asking && (
+        <Modal title="Share a folder" onClose={() => setAsking(false)}>
+          <form onSubmit={submit((v) => share(v.path.trim()))}>
+            <Field label="Folder path" hint="A folder on the computer."><input name="path" required defaultValue={state.home} /></Field>
+            <footer><button className="primary" disabled={busy}>Share</button></footer>
+          </form>
+        </Modal>
+      )}
       <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); if (query.trim()) run(() => call("knowledge_search", { query })).then((h) => h && setHits(h)); else setHits(undefined); }}>
         <Search size={17} /><input value={query} onChange={(e) => (setQuery(e.target.value), e.target.value || setHits(undefined))} placeholder="Search inside indexed files" aria-label="Search inside indexed files" />
       </form>
@@ -50,7 +61,7 @@ export default function Files() {
             </select>
           </div>
           {error && <p className="error">{error}</p>}
-          {data && !data.items.length && <Empty icon={<Folder size={28} />} title="This folder is empty">Files that Velatura creates for you appear here.</Empty>}
+          {data && !data.items.length && <Empty icon={<Folder size={28} />} title="This folder is empty">Files that Lunaria creates for you appear here.</Empty>}
           <ul className="rows">
             {data?.items.filter((f: Row) => !f.name.startsWith(".")).map((f: Row) => (
               <li key={f.path} className="row">
@@ -60,7 +71,7 @@ export default function Files() {
                   {indexed.has(f.path) && <small className="muted">Indexed</small>}
                   <small className="muted num">{f.dir ? "" : size(f.size)}</small><time>{when(f.modified)}</time>
                 </button>
-                <button className="icon" aria-label={`Move ${f.name} to Velatura's trash`} title="Move to Velatura's trash" onClick={() => run(() => call("file_delete", { path: f.path }), "Moved to Velatura's trash.").then(reload)}><Trash2 size={16} /></button>
+                <button className="icon" aria-label={`Move ${f.name} to Lunaria's trash`} title="Move to Lunaria's trash" onClick={() => run(() => call("file_delete", { path: f.path }), "Moved to Lunaria's trash.").then(reload)}><Trash2 size={16} /></button>
               </li>
             ))}
           </ul>

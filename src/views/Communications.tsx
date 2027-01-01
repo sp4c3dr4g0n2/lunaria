@@ -33,7 +33,7 @@ export default function Communications() {
       </>}>
       {tab === "contacts" ? <Contacts onWrite={setWrite} /> : !on.length && !data?.length && !query ? (
         <Empty icon={<Mail size={28} />} title="No channel is connected">
-          <p>Connect email, Telegram, WhatsApp Business or Discord to read and answer everything in one place.</p>
+          <p>Connect email, Telegram, WhatsApp or Discord to read and answer everything in one place.</p>
           <button className="primary" onClick={() => go("settings", "channels")}>Connect a channel</button>
         </Empty>
       ) : (
@@ -62,10 +62,12 @@ export default function Communications() {
       {dial && (
         <Modal title="Call" onClose={() => setDial(false)}>
           <form onSubmit={submit((v) => run(() => call<string>("call_start", v)).then((r) => r && (toast(r), setDial(false))))}>
-            <Field label="SIP address or number" hint={state.tools.linphonecsh ? "Uses your Linphone account." : "Opens your default calling app. Install linphone-cli to answer and hang up from here."}><input name="address" required autoFocus placeholder="anna@sip.example.com" /></Field>
+            <p className="muted">Lunaria calls and speaks with its own voice. What was said appears here afterwards.</p>
+            <Field label="SIP address or number"><input name="address" required autoFocus placeholder="anna@sip.linphone.org" /></Field>
+            <Field label="What is the call about?"><textarea name="purpose" required rows={3} placeholder="Ask whether the table for Friday at eight is confirmed." /></Field>
             <footer>
-              {state.tools.linphonecsh && <><button type="button" onClick={() => run(() => call<string>("call_control", { action: "answer" }))}>Answer</button><button type="button" onClick={() => run(() => call<string>("call_control", { action: "hangup" }))}>Hang up</button></>}
-              <button className="primary" disabled={busy}>Call</button>
+              <button type="button" onClick={() => run(() => call<string>("call_control", { action: "hangup" }))}>Hang up</button>
+              <button className="primary" disabled={busy}>{busy ? "Calling" : "Call"}</button>
             </footer>
           </form>
         </Modal>

@@ -19,7 +19,7 @@ export function KeyFinder() {
       <button type="button" disabled={busy} onClick={() => run(async () => { setPick([]); setFound(await call<Row[]>("keys_scan")); })}><KeyRound size={16} /> {busy && !found ? "Searching" : "Find keys on this computer"}</button>
       {found && (
         <Modal title="Keys on this computer" onClose={() => setFound(undefined)}>
-          {found.length ? <p className="muted">Found in settings of other programs. Choose the ones Velatura may use. They are copied to the system keyring and the originals stay as they are.</p>
+          {found.length ? <p className="muted">Found in settings of other programs. Choose the ones Lunaria may use. They are copied to the system keyring and the originals stay as they are.</p>
             : <Empty icon={<KeyRound size={28} />} title="No keys found">You can add them by hand next to each provider.</Empty>}
           <ul className="rows">{found.map((f) => (
             <li key={f.id}><label className="item"><input type="checkbox" className="check" disabled={f.stored} checked={f.stored || pick.includes(f.id)} onChange={() => choose(f)} />

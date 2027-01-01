@@ -7,17 +7,17 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 struct Found {
-    /// The credential's name in Velatura, such as `provider:nvidia`.
+    /// The credential's name in Lunaria, such as `provider:nvidia`.
     name: &'static str,
     value: String,
     from: Vec<String>,
 }
 
 /// The variables other programs use, and where their values belong here.
-const NAMES: [(&str, &str); 14] = [
+const NAMES: [(&str, &str); 13] = [
     ("NVIDIA_API_KEY", "provider:nvidia"), ("NVIDIA_KEY", "provider:nvidia"), ("GEMINI_API_KEY", "provider:gemini"), ("GOOGLE_API_KEY", "provider:gemini"), ("ANTHROPIC_API_KEY", "provider:anthropic"),
     ("OPENAI_API_KEY", "provider:openai"), ("OPENROUTER_API_KEY", "provider:openrouter"), ("TELEGRAM_BOT_TOKEN", "telegram"), ("TELEGRAM_TOKEN", "telegram"), ("DISCORD_BOT_TOKEN", "discord"),
-    ("DISCORD_TOKEN", "discord"), ("BRAVE_API_KEY", "brave"), ("ARTCRAFT_API_KEY", "artcraft"), ("WHATSAPP_TOKEN", "whatsapp"),
+    ("DISCORD_TOKEN", "discord"), ("BRAVE_API_KEY", "brave"), ("ARTCRAFT_API_KEY", "artcraft"),
 ];
 
 /// Folders that hold other people's code, caches, or sign-ins that only their own program may use.

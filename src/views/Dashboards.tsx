@@ -24,7 +24,7 @@ export default function Dashboards() {
     const business_id = v.business ? +v.business : undefined;
     if (v.wish.trim()) {
       await call("background", { title: `Dashboard: ${v.name}`, text: `Create a dashboard named "${v.name}"${business_id ? ` for business ${business_id}` : ""}. Read dashboard_schema first. What it should show: ${v.wish}` });
-      toast("Velatura is building it. It appears here when ready.");
+      toast("Lunaria is building it. It appears here when ready.");
     } else {
       await call("dashboard_save", { name: v.name, business_id, widgets: [] });
     }
@@ -37,7 +37,7 @@ export default function Dashboards() {
         <button onClick={() => setAdd(true)}><Plus size={16} /> New dashboard</button>
       </>}>
       {error && <p className="error">{error}</p>}
-      {data && !data.length && <Empty icon={<ChartNoAxesCombined size={28} />} title="No dashboards yet"><p>Describe what you want to see and Velatura builds it, or add widgets yourself.</p><button className="primary" onClick={() => setAdd(true)}>New dashboard</button></Empty>}
+      {data && !data.length && <Empty icon={<ChartNoAxesCombined size={28} />} title="No dashboards yet"><p>Describe what you want to see and Lunaria builds it, or add widgets yourself.</p><button className="primary" onClick={() => setAdd(true)}>New dashboard</button></Empty>}
       {current && <Board key={current.id} id={current.id} />}
       {add && (
         <Modal title="New dashboard" onClose={() => setAdd(false)}>
@@ -69,7 +69,7 @@ function Board({ id }: { id: number }) {
   return (
     <>
       <div className="board-bar">
-        <form className="search" onSubmit={(e) => { e.preventDefault(); if (!wish.trim()) return; run(() => call("background", { title: `Dashboard: ${board.name}`, text: `Change dashboard ${id} ("${board.name}"). Read dashboard_schema and dashboard_get ${id} first, keep the widgets I did not mention, then save the complete list. Requested change: ${wish}` }), "Velatura is changing the dashboard.").then(() => setWish("")); }}>
+        <form className="search" onSubmit={(e) => { e.preventDefault(); if (!wish.trim()) return; run(() => call("background", { title: `Dashboard: ${board.name}`, text: `Change dashboard ${id} ("${board.name}"). Read dashboard_schema and dashboard_get ${id} first, keep the widgets I did not mention, then save the complete list. Requested change: ${wish}` }), "Lunaria is changing the dashboard.").then(() => setWish("")); }}>
           <Sparkles size={17} /><input value={wish} onChange={(e) => setWish(e.target.value)} placeholder="Describe a change, for example: show revenue as bars and add my open tasks" aria-label="Describe a change to this dashboard" />
         </form>
         <Segmented label="Period" value={days} onChange={setDays} options={[[7, "7 days"], [30, "30 days"], [90, "90 days"], [0, "All"]]} />

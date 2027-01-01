@@ -122,6 +122,9 @@ impl McpHub {
                     c.env(e, v);
                 }
             }
+            for (k, v) in cfg["vars"].as_object().into_iter().flatten() {
+                c.env(k, v.as_str().unwrap_or(""));
+            }
             let mut child = c.spawn().with_context(|| format!("could not start {cmd}"))?;
             let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
             let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -155,7 +158,7 @@ impl McpHub {
             Link::Stdio { tx, pending, _child: child }
         };
         let mut s = Server { link, next: AtomicU64::new(1), tools: vec![], trusted: cfg["trusted"] == true };
-        let init = s.request(core, "initialize", json!({ "protocolVersion": VERSION, "capabilities": {}, "clientInfo": { "name": "Velatura", "version": env!("CARGO_PKG_VERSION") } }));
+        let init = s.request(core, "initialize", json!({ "protocolVersion": VERSION, "capabilities": {}, "clientInfo": { "name": "Lunaria", "version": env!("CARGO_PKG_VERSION") } }));
         tokio::time::timeout(Duration::from_secs(90), init).await.context("the MCP server did not start within 90 seconds")??;
         s.notify(core, "notifications/initialized").await?;
         let mut cursor = Value::Null;
@@ -166,6 +169,9 @@ impl McpHub {
             if cursor.is_null() {
                 break;
             }
+        }
+        if cfg["browser"] == true {
+            crate::browser::trim(&mut s.tools);
         }
         let n = s.tools.len();
         self.0.lock().unwrap().insert(name.into(), Arc::new(s));
@@ -202,6 +208,11 @@ impl McpHub {
     }
 
     pub async fn call(&self, core: &Core, name: &str, args: &Value) -> Result<String> {
+        Ok(self.call_full(core, name, args).await?.0)
+    }
+
+    /// The text of the answer, and the whole answer with images and structured data.
+    pub async fn call_full(&self, core: &Core, name: &str, args: &Value) -> Result<(String, Value)> {
         let (s, t) = self.find(name).context("that MCP tool is not connected")?;
         let r = s.request(core, "tools/call", json!({ "name": t["name"], "arguments": args })).await?;
         let text: Vec<String> = r["content"].as_array().into_iter().flatten().map(|c| match c["type"].as_str() {
@@ -214,7 +225,7 @@ impl McpHub {
         if r["isError"] == true {
             bail!("the tool failed: {}", crate::tools::untrusted(name, &clip(&text, 2000)));
         }
-        Ok(text)
+        Ok((text, r))
     }
 }
 

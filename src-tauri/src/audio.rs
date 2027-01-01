@@ -23,7 +23,7 @@ mod system {
     pub fn mic(rate: u32, device: &str) -> Result<Mic> {
         let mut c = Command::new("parec");
         // The names appear in the system's own microphone indicator.
-        c.args(["--raw", "--format=s16le", "--channels=1", "--latency-msec=100", "--client-name=Velatura", "--stream-name=Velatura microphone"]).arg(format!("--rate={rate}"));
+        c.args(["--raw", "--format=s16le", "--channels=1", "--latency-msec=100", "--client-name=Lunaria", "--stream-name=Lunaria microphone"]).arg(format!("--rate={rate}"));
         if !device.is_empty() {
             c.arg(format!("--device={device}"));
         }
@@ -36,7 +36,7 @@ mod system {
 
     impl Speaker {
         pub fn open(rate: u32) -> Result<Self> {
-            Ok(Self(Command::new("pacat").args(["--playback", "--raw", "--format=s16le", "--channels=1", "--latency-msec=80", "--client-name=Velatura", "--stream-name=Velatura voice"]).arg(format!("--rate={rate}"))
+            Ok(Self(Command::new("pacat").args(["--playback", "--raw", "--format=s16le", "--channels=1", "--latency-msec=80", "--client-name=Lunaria", "--stream-name=Lunaria voice"]).arg(format!("--rate={rate}"))
                 .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).spawn().context("could not open the speakers")?))
         }
         /// False when the speaker stopped taking sound; it must not block the conversation.

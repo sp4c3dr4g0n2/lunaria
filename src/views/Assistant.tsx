@@ -56,7 +56,7 @@ export default function Assistant() {
   const talk = () => {
     if (state.live) return run(() => call("live_stop"));
     if (!state.live_available) { toast("Live conversation needs a Google Gemini key."); return go("settings", "voice"); }
-    run(() => call("live_start"));
+    run(() => call("live_start"), remote ? "Talking happens at the computer, with its microphone and speakers." : undefined);
   };
   const loadOlder = async () => {
     const more = await run(() => call<Row[]>("messages", { before: rows[0]?.id }));
@@ -77,7 +77,7 @@ export default function Assistant() {
             </div>
           )}
           {items.map((m) => m.kind === "steps" ? <Steps key={`s${m.id}`} item={m} live={!!active && active.id === m.run} /> : (
-            <article key={m.id} className={`msg ${m.kind}`} aria-label={m.kind === "user" ? "You" : "Velatura"}>
+            <article key={m.id} className={`msg ${m.kind}`} aria-label={m.kind === "user" ? "You" : "Lunaria"}>
               {m.images.map((i, n) => <img key={n} src={i} alt="Attached image" />)}
               {m.kind === "user" ? <p translate="no">{m.text}</p> : <Text>{m.text}</Text>}
               <time>{when(m.created)}</time>
@@ -116,7 +116,7 @@ export default function Assistant() {
           <div className="row">
             <label className="icon" title="Attach images"><ImagePlus size={19} /><input type="file" accept="image/*" multiple hidden aria-label="Attach images" onChange={(e) => (attach(e.target.files ?? []), (e.target.value = ""))} /></label>
             <span className="model muted" title="Model in use">{active?.model ?? ""}</span>
-            {!remote && <button className={state.live ? "icon on" : "icon"} aria-label={state.live ? "End live conversation" : "Start live conversation"} title="Live conversation" onClick={talk}><Mic size={19} /></button>}
+            <button className={state.live ? "icon on" : "icon"} aria-label={state.live ? "End live conversation" : "Start live conversation"} title="Live conversation" onClick={talk}><Mic size={19} /></button>
             {active && !draft.trim()
               ? <button className="send stop" aria-label="Stop" title="Stop" onClick={() => run(() => call("stop", { id: active.id }))}><Square size={15} fill="currentColor" /></button>
               : <button className="send" aria-label="Send" title="Send" disabled={!draft.trim() && !images.length} onClick={send}><ArrowUp size={20} /></button>}

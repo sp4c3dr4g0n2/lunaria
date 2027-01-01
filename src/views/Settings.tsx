@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { call, remote, type Row, useData } from "../api";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { call, type Row, useData } from "../api";
 import { Field, Line, Modal, Page, Segmented, Status, submit, Toggle, useAction, useApp } from "../ui";
 import { number, when } from "../util";
 import { Blur } from "./BlackBox";
@@ -15,7 +15,6 @@ export default function Settings() {
   return (
     <Page title="Settings">
       <Segmented label="Section" value={tab} onChange={setTab} options={SECTIONS} />
-      {remote && <p className="muted">Accounts, keys, safety and the microphone can only be changed on the computer.</p>}
       <Tab />
     </Page>
   );
@@ -52,7 +51,7 @@ function General() {
       <Line title="Keep working when the window is closed" about="Automations and message checks continue. Quit from the tray icon."><Toggle label="Keep working when the window is closed" on={s.background !== false} onChange={(v) => run(() => set("background", v))} /></Line>
       <Line title="Workspace" about={state.workspace}><button onClick={() => run(() => call("file_open", { path: state.workspace }))}>Open</button></Line>
       <Line title="Shared folders" about={s.file_roots.length ? undefined : "None. Add one on the Files page."}><div className="stack">{s.file_roots.map((r: string) => <span key={r} className="row"><small>{r}</small><button onClick={() => run(() => set("file_roots", s.file_roots.filter((x: string) => x !== r)))}>Stop sharing</button></span>)}</div></Line>
-      {state.restart_pending && <Line title="A new version is ready" about="Velatura improved itself. The new version starts after a restart, and the previous one comes back if it does not start."><button className="primary" onClick={() => run(() => call("restart"))}>Restart now</button></Line>}
+      {state.restart_pending && <Line title="A new version is ready" about="Lunaria improved itself. The new version starts after a restart, and the previous one comes back if it does not start."><button className="primary" onClick={() => run(() => call("restart"))}>Restart now</button></Line>}
       <Line title="Version" about={state.version}><button onClick={() => run(() => set("onboarded", false))}>Run setup again</button></Line>
     </div>
   );
@@ -101,7 +100,7 @@ function Models() {
   const { data: usage } = useData<Row[]>("usage", {}, ["run"]);
   return (
     <>
-      <div className="row spread"><h2>Providers</h2>{!remote && <KeyFinder />}</div>
+      <div className="row spread"><h2>Providers</h2><KeyFinder /></div>
       <Providers />
       <h2>Choosing a model</h2>
       <div className="card">
@@ -140,6 +139,7 @@ export const LEVELS: [string, string, string][] = [
   ["ask", "Ask first", "Asks before every change, even small ones."],
   ["balanced", "Balanced", "Does work that can be undone by itself. Asks before running programs outside the sandbox, contacting people, or deleting."],
   ["auto", "Independent", "Also runs programs and controls the desktop without asking, unless the task has read outside content."],
+  ["full", "Full", "Never asks. It sends, buys, deletes and runs programs by itself, even if a web page or message tricked it into doing so."],
 ];
 
 export function Autonomy() {
@@ -156,7 +156,7 @@ function Safety() {
   const { state, go } = useApp();
   return (
     <>
-      <h2>How independently should Velatura work?</h2>
+      <h2>How independently should Lunaria work?</h2>
       <Autonomy />
       <p>At every level, messages to other people and permanent deletions wait for you unless you allow that tool yourself, and anything that spends money or credits always waits.</p>
       <div className="card">
@@ -170,10 +170,12 @@ function Safety() {
 
 const CHANNEL: Row[] = [
   { id: "email", name: "Email", about: "Any IMAP and SMTP account. Gmail needs an app password.", secrets: [["email", "Password or app password"]], fields: [["address", "Email address"], ["imap_host", "Incoming server (IMAP)"], ["imap_port", "IMAP port"], ["smtp_host", "Outgoing server (SMTP)"], ["smtp_port", "SMTP port"]],
-    help: <>For Gmail turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords. Velatura reads your inbox without marking or changing anything.</> },
-  { id: "telegram", name: "Telegram", about: "Your private line to Velatura, with the whole app on your phone.", secrets: [["telegram", "Bot token"]], fields: [], help: <>Write to @BotFather in Telegram, send /newbot and copy the token. Then pair your account with the link shown here. Only you can give orders; what others write to the bot arrives as a message.</> },
-  { id: "whatsapp", name: "WhatsApp Business", about: "Meta's official Cloud API.", secrets: [["whatsapp", "Access token"], ["whatsapp_app_secret", "App secret"], ["whatsapp_verify", "Verify token, chosen by you"]], fields: [["phone_number_id", "Phone number ID"], ["api_version", "Graph API version, as shown in your Meta app"], ["webhook_port", "Local port for incoming messages"]],
-    help: <>Create an app at developers.facebook.com and add WhatsApp. To receive messages, Meta must reach this computer: run a tunnel to the local port and enter its https address followed by /webhook in your Meta app. Restart Velatura after turning this on.</> },
+    help: <>For Gmail turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords. Lunaria reads your inbox without marking or changing anything.</> },
+  { id: "telegram", name: "Telegram", about: "Your private line to Lunaria, with the whole app on your phone.", secrets: [["telegram", "Bot token"]], fields: [], help: <>Write to @BotFather in Telegram, send /newbot and copy the token. Then pair your account with the link shown here. Only you can give orders; what others write to the bot arrives as a message.</> },
+  { id: "whatsapp", name: "WhatsApp", about: "Your own account, linked like WhatsApp Web.", secrets: [], fields: [],
+    help: <>Your phone stays the main device. Lunaria reads new messages and can write for you. This is not an official connection: WhatsApp may block accounts that use one, above all for bulk messages.</> },
+  { id: "sip", name: "Phone", about: "A Linphone or other SIP account of its own. Lunaria answers everyone by voice.", secrets: [["sip", "Password"]], fields: [["address", "Lunaria's address"], ["owner", "Your own address"]],
+    help: <>Lunaria needs its own account, separate from yours. Create free accounts at subscribe.linphone.org. When you call from your own address you can ask for anything; other callers can talk and leave a message, but reach none of your data.</> },
   { id: "discord", name: "Discord", about: "A bot in your server's channels.", secrets: [["discord", "Bot token"]], fields: [["channels", "Channel IDs, separated by commas"]], help: <>Create an application at discord.com/developers, add a bot, turn on Message Content Intent and invite it to your server.</> },
 ];
 const HOSTS: Record<string, [string, string]> = { "gmail.com": ["imap.gmail.com", "smtp.gmail.com"], "googlemail.com": ["imap.gmail.com", "smtp.gmail.com"], "icloud.com": ["imap.mail.me.com", "smtp.mail.me.com"], "yahoo.com": ["imap.mail.yahoo.com", "smtp.mail.yahoo.com"], "libero.it": ["imapmail.libero.it", "smtp.libero.it"], "fastmail.com": ["imap.fastmail.com", "smtp.fastmail.com"] };
@@ -190,15 +192,18 @@ function Channels() {
         {CHANNEL.map((c) => {
           const on = state.settings[c.id].enabled, r = sync?.result?.[c.id];
           return (
-            <Line key={c.id} title={c.name} about={c.about}>
+            <Fragment key={c.id}>
+            <Line title={c.name} about={c.about}>
               {on && r && (r.error ? <span title={r.error}><Status kind="bad">Problem</Status></span> : <Status kind="good">Checked {when(sync!.ts)}</Status>)}
               <button onClick={() => setOpen(c)}>{on ? "Edit" : "Connect"}</button>
               {on && <Toggle label={c.name} on onChange={() => run(() => set(c.id, { ...state.settings[c.id], enabled: false }))} />}
             </Line>
+            {on && c.id === "telegram" && <Telegram />}
+            {on && c.id === "whatsapp" && <WhatsApp />}
+            {on && c.id === "sip" && <Phone />}
+            </Fragment>
           );
         })}
-        {state.settings.telegram.enabled && !remote && <Telegram />}
-        <Line title="Calls" about={state.tools.linphonecsh ? "Linphone was found. It uses the account saved in Linphone." : "Calls open in your default calling app. Install the linphone-cli package to answer and hang up from Velatura."}><Status kind={state.tools.linphonecsh ? "good" : "idle"}>{state.tools.linphonecsh ? "Ready" : "Basic"}</Status></Line>
       </div>
       {Object.entries(sync?.result ?? {}).filter(([, r]: any) => r.error).map(([k, r]: any) => <p key={k} className="error">{k}: {r.error}</p>)}
       {open && (
@@ -209,12 +214,14 @@ function Channels() {
             const cfg = { ...state.settings[open.id], enabled: true };
             for (const [f] of open.fields) cfg[f] = f.endsWith("port") ? +v[f] : v[f].trim();
             await set(open.id, cfg);
-            const r = await call<Row>("comms_sync");
-            reload();
-            if (r[open.id]?.error) throw new Error(r[open.id].error);
+            if (["email", "discord"].includes(open.id)) {
+              const r = await call<Row>("comms_sync");
+              reload();
+              if (r[open.id]?.error) throw new Error(r[open.id].error);
+            }
             setOpen(undefined);
-          }, open.id === "whatsapp" ? "Saved." : "Connected."))}>
-            {open.fields.map(([f, label]: string[]) => <Field key={f} label={label}><input name={f} required={f !== "webhook_port"} type={f.endsWith("port") ? "number" : f === "address" ? "email" : "text"} defaultValue={state.settings[open.id][f]} onBlur={f !== "address" ? undefined : (e) => {
+          }, ["email", "discord"].includes(open.id) ? "Connected." : "Saved."))}>
+            {open.fields.map(([f, label]: string[]) => <Field key={f} label={label}><input name={f} required={f !== "owner"} type={f.endsWith("port") ? "number" : f === "address" ? "email" : "text"} defaultValue={state.settings[open.id][f]} onBlur={f !== "address" ? undefined : (e) => {
               const h = HOSTS[e.target.value.split("@")[1]?.toLowerCase()], el = form.current?.elements as any;
               if (h && !el.imap_host.value) { el.imap_host.value = h[0]; el.smtp_host.value = h[1]; }
             }} /></Field>)}
@@ -239,8 +246,35 @@ function Telegram() {
       {data?.owner ? <Line title="Paired with" about={<span translate="no">{data.owner}</span>}><button onClick={() => run(async () => { await call("telegram_unpair"); reload(); }, "Unpaired.")}>Unpair</button></Line>
         : data?.link ? <Line title="Pair your Telegram account" about="Open the link and press Start. The link works once."><button className="primary" onClick={() => run(() => call("file_open", { path: data.link }))}>Open Telegram</button></Line>
         : <p className="muted">Waiting for Telegram.</p>}
-      <Line title="App on the phone" about={data?.app ? "Ready. Send /app to the bot to open it." : "Send /app to the bot. Velatura then opens an encrypted Cloudflare tunnel to this computer, which only your account can use."}><Toggle label="App on the phone" on={t.app !== false} onChange={(app) => run(() => set("telegram", { ...t, app }))} /></Line>
+      <Line title="App on the phone" about={data?.app ? "Ready. Send /app to the bot to open it." : "Send /app to the bot. Lunaria then opens an encrypted Cloudflare tunnel to this computer, which only your account can use."}><Toggle label="App on the phone" on={t.app !== false} onChange={(app) => run(() => set("telegram", { ...t, app }))} /></Line>
       <Line title="Notify me there" about="Finished work, reminders and requests for approval."><Toggle label="Notify me there" on={t.notify !== false} onChange={(notify) => run(() => set("telegram", { ...t, notify }))} /></Line>
+    </div>
+  );
+}
+
+function WhatsApp() {
+  const { data } = useData<Row>("whatsapp_status", {}, ["whatsapp"]);
+  const [run, busy] = useAction();
+  return (
+    <div className="indent wide">
+      {data?.error && <p className="error">{data.error}</p>}
+      {data?.ok ? <Line title="Linked with" about={<span translate="no">+{data.number}</span>}><button onClick={() => run(() => call("whatsapp_unlink"), "Unlinked.")}>Unlink</button></Line>
+        : data?.qr ? <>
+          <p>On your phone open WhatsApp, Settings, Linked devices, Link a device, and scan this code.</p>
+          <img className="qr" alt="Code to scan with WhatsApp" src={`data:image/svg+xml,${encodeURIComponent(data.qr)}`} />
+          {data.code ? <p>Or choose "Link with phone number instead" and enter: <b translate="no">{data.code}</b></p>
+            : <form onSubmit={submit((v) => run(() => call("whatsapp_pair", v)))}><Field label="No camera at hand? Your WhatsApp number" hint="You get a code to type on the phone."><input name="number" type="tel" required placeholder="+39 333 1234567" /></Field><button disabled={busy}>Get a code</button></form>}
+        </> : !data?.error && <p className="muted">Waiting for WhatsApp.</p>}
+    </div>
+  );
+}
+
+function Phone() {
+  const { data } = useData<Row>("phone_status", {}, ["phone"]);
+  return (
+    <div className="indent wide">
+      {data?.state?.error ? <p className="error">{data.state.error}</p>
+        : <Line title="Line" about={data?.call ? <span translate="no">{data.call}</span> : "Calls are answered while Lunaria is running, with the voice chosen under Voice."}>{data?.call ? <Status kind="good">In a call</Status> : data?.state?.ok ? <Status kind="good">Ready</Status> : <Status kind="idle">Connecting</Status>}</Line>}
     </div>
   );
 }
@@ -259,13 +293,13 @@ function Voice() {
   const names = [...new Set([l.model, "gemini-3.8-live", ...(found ?? [])])];
   return (
     <>
-      <p>Talk to Velatura in real time through Google Gemini Live. Your voice goes to Google while a live conversation is open, and Velatura carries out what you ask with its own tools and permissions.</p>
+      <p>Talk to Lunaria in real time through Google Gemini Live. Your voice goes to Google while a live conversation is open, and Lunaria carries out what you ask with its own tools and permissions.</p>
       <div className="card">
         <Line title="Google Gemini key" about="Also used for Gemini text models if you turn that provider on."><Secret name="provider:gemini" label="API key" onSaved={() => run(() => set("live", l))} /></Line>
         <Line title="Live model" about="Also answers written messages if you choose it under Models."><select aria-label="Live model" value={l.model} onChange={(e) => put({ model: e.target.value })}>{names.map((n) => <option key={n}>{n}</option>)}</select>
           <button disabled={busy || !state.live_available} onClick={() => run(async () => { const m = await call<string[]>("live_models"); setFound(m); toast(`Your key can use: ${m.join(", ") || "no live model"}`); })}>Check key</button></Line>
         <Line title="Voice"><Blur label="Voice" value={l.voice} onSave={(v) => put({ voice: v.trim() || "Kore" })} /></Line>
-        <Line title="Using speakers" about="Mutes the microphone while Velatura speaks, so it does not hear itself. Turn off with headphones to be able to interrupt."><Toggle label="Using speakers" on={l.half_duplex} onChange={(v) => put({ half_duplex: v })} /></Line>
+        <Line title="Using speakers" about="Mutes the microphone while Lunaria speaks, so it does not hear itself. Turn off with headphones to be able to interrupt."><Toggle label="Using speakers" on={l.half_duplex} onChange={(v) => put({ half_duplex: v })} /></Line>
         <Line title="Black Box and wake phrase"><button onClick={() => go("blackbox")}>Open</button></Line>
       </div>
       {state.settings.routing.privacy === "local_only" && <p className="error">Privacy is set to local only, so live conversation is off.</p>}
@@ -285,7 +319,7 @@ function Advanced() {
       <Line title="ArtCraft" about="Makes images and videos with your credits. ArtCraft must enable API access for your account."><Secret name="artcraft" label="ArtCraft key" /></Line>
       <Line title="Steps per task" about="A task stops after this many rounds."><Blur type="number" label="Steps per task" value={String(s.max_steps)} onSave={(v) => run(() => set("max_steps", Math.min(200, Math.max(1, +v || 40))))} /></Line>
       <Line title="Memory for local models" about="Tokens of context in Ollama. More needs more graphics memory."><select aria-label="Context for local models" value={s.local_ctx} onChange={(e) => run(() => set("local_ctx", +e.target.value))}>{[8192, 16384, 32768, 65536, 131072].map((n) => <option key={n} value={n}>{number(n)}</option>)}</select></Line>
-      <Line title="Source folder" about="Lets Velatura improve its own code. Changes are made in a separate copy, tested, committed with Git and can be rolled back."><Blur label="Source folder" value={s.source_dir} placeholder="/home/you/velatura" onSave={(v) => run(() => set("source_dir", v.trim()))} /></Line>
+      <Line title="Source folder" about="Lets Lunaria improve its own code. Changes are made in a separate copy, tested, committed with Git and can be rolled back."><Blur label="Source folder" value={s.source_dir} placeholder="/home/you/lunaria" onSave={(v) => run(() => set("source_dir", v.trim()))} /></Line>
       <Line title="Access to itself" about="Guarded keeps it away from its own permissions and safety settings. Full lets it change those too, and replace the running program after tests pass."><Segmented label="Access to itself" value={s.self_access} onChange={(v) => run(() => set("self_access", v))} options={[["guarded", "Guarded"], ["full", "Full"]]} /></Line>
       <Line title="Data folder" about={state.data} />
     </div>
@@ -296,7 +330,7 @@ function Log() {
   const { data } = useData<Row[]>("audit", {}, ["run", "step"]);
   return (
     <>
-      <p className="muted">Everything Velatura did or asked to do, and what was decided.</p>
+      <p className="muted">Everything Lunaria did or asked to do, and what was decided.</p>
       <div className="scroll-x"><table>
         <thead><tr><th>Time</th><th>Action</th><th>Decision</th><th>Details</th></tr></thead>
         <tbody>{data?.map((a) => <tr key={a.id}><td className="nowrap">{when(a.ts)}</td><td>{a.action.replace(/_/g, " ")}<small className="muted block">{a.actor}, {a.risk}</small></td><td>{a.decision}</td><td className="detail">{a.detail}</td></tr>)}</tbody>

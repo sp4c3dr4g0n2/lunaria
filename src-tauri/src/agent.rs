@@ -28,6 +28,8 @@ pub struct Run {
     pub active: HashSet<String>,
     /// Images a tool produced, shown to the model after the current calls.
     pub images: Vec<String>,
+    /// Pictures for the user, with a caption. The model never sees them.
+    pub show: Vec<(String, String)>,
     /// Tools the user approved for the rest of this run.
     pub granted: HashSet<String>,
     /// When not empty, the only tools this run may use.
@@ -51,7 +53,7 @@ pub struct Request {
 /// Runs to completion and returns the final answer. Errors are also recorded on the run.
 pub async fn run(core: &Ctx, req: Request) -> Result<String> {
     let _turn = if req.conv == MAIN { Some(core.conversation.lock().await) } else { None };
-    let mut run = Run { id: req.resume.clone().unwrap_or_else(new_id), conv: req.conv.clone(), cancel: Default::default(), tainted: false, active: HashSet::new(), images: vec![], granted: HashSet::new(), only: req.tools };
+    let mut run = Run { id: req.resume.clone().unwrap_or_else(new_id), conv: req.conv.clone(), cancel: Default::default(), tainted: false, active: HashSet::new(), images: vec![], show: vec![], granted: HashSet::new(), only: req.tools };
     if req.resume.is_some() {
         core.exec("UPDATE runs SET status='running', error=NULL, ended=NULL WHERE id=?", &[&run.id])?;
     } else {
@@ -138,6 +140,15 @@ async fn drive(core: &Ctx, run: &mut Run, req: &Request) -> Result<String> {
             core.exec("INSERT INTO messages(conv,run_id,role,content,tool_call_id,tool_name,created) VALUES(?,?,'tool',?,?,?,?)",
                 &[&run.conv, &run.id, &out, &c.id, &c.name, &now()])?;
         }
+        for (name, img) in std::mem::take(&mut run.show) {
+            core.exec("INSERT INTO messages(conv,run_id,role,content,images,created) VALUES(?,?,'assistant',?,?,?)", &[&run.conv, &run.id, &name, &json!([img]).to_string(), &now()])?;
+            core.changed("messages");
+            if req.kind == "telegram" {
+                if let Err(e) = crate::telegram::photo(core, &name, &img).await {
+                    core.notify("Telegram", &format!("The picture could not be sent: {e:#}"));
+                }
+            }
+        }
         for img in std::mem::take(&mut run.images) {
             core.exec("INSERT INTO messages(conv,run_id,role,content,images,created) VALUES(?,?,'user',?,?,?)",
                 &[&run.conv, &run.id, &tools::untrusted("screenshot", "Screenshot attached."), &json!([img]).to_string(), &now()])?;
@@ -177,6 +188,8 @@ pub async fn step(core: &Ctx, run: &mut Run, c: &ToolCall) -> String {
     out
 }
 
+const BROWSER_REFUSED: &str = "browser refused";
+
 async fn guarded(core: &Ctx, run: &mut Run, c: &ToolCall) -> Result<String> {
     if let Some(raw) = c.args["_invalid_json"].as_str() {
         bail!("the arguments were not valid JSON: {}", clip(raw, 200));
@@ -204,14 +217,21 @@ async fn guarded(core: &Ctx, run: &mut Run, c: &ToolCall) -> Result<String> {
             core.audit("agent", &c.name, risk.name(), "denied", &detail);
             bail!("the user's settings do not allow {}", c.name);
         }
-        Decision::Ask if run.granted.contains(&c.name) && matches!(risk, Risk::Read | Risk::Write | Risk::Exec) => core.audit("agent", &c.name, risk.name(), "allowed for this task", &detail),
+        Decision::Ask if run.granted.contains(&c.name) && !(c.name.ends_with("agent_browser_press") && run.granted.contains(BROWSER_REFUSED)) && matches!(risk, Risk::Read | Risk::Write | Risk::Exec) => core.audit("agent", &c.name, risk.name(), "allowed for this task", &detail),
         Decision::Ask => {
+            // Models otherwise press Enter to send the form whose button was just refused.
+            if c.name.ends_with("agent_browser_press") && run.granted.contains(BROWSER_REFUSED) {
+                bail!("the user refused an action on this page, so the keyboard is off for this task; tell them what is needed");
+            }
             let answer = ask(core, run, &c.name, &c.args, risk).await;
             core.audit("user", &c.name, risk.name(), ["declined", "approved", "approved for this task"][answer as usize % 3], &detail);
             if answer == 2 {
                 run.granted.insert(c.name.clone());
             }
             if answer == 0 {
+                if crate::browser::is(&c.name) {
+                    run.granted.insert(BROWSER_REFUSED.into());
+                }
                 bail!("the user did not approve this action; do not retry it, and continue without it or explain what is needed");
             }
         }
@@ -248,7 +268,7 @@ fn affects(core: &Core, tool: &str, args: &Value) -> Value {
 async fn ask(core: &Core, run: &Run, tool: &str, args: &Value, risk: Risk) -> u8 {
     let id = new_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let card = json!({ "id": id, "run": run.id, "tool": tool, "args": args, "affects": affects(core, tool, args), "risk": risk.name(), "tainted": run.tainted, "ts": now() });
+    let card = json!({ "id": id, "run": run.id, "tool": tool, "args": args, "affects": if crate::browser::is(tool) { crate::browser::affects(tool, args) } else { affects(core, tool, args) }, "risk": risk.name(), "tainted": run.tainted, "ts": now() });
     core.approvals.lock().unwrap().insert(id.clone(), (card.clone(), tx));
     core.emit("approval", card);
     core.notify("Approval needed", &format!("{tool} ({})", risk.name()));
@@ -322,7 +342,7 @@ fn system_prompt(core: &Core) -> String {
     let name = core.setting("user_name");
     let lang = core.setting("language");
     let mut s = format!(
-        "You are Velatura, the user's personal executive assistant, running on their own computer.\n\
+        "You are Lunaria, the user's personal executive assistant, running on their own computer.\n\
         Do the work with your tools instead of describing it, and finish what you start.\n\n\
         - For work with several steps, call plan_set first and keep it current.\n\
         - Only some tools are loaded. Use find_tools to load others: mail and messages, calls, calendar, contacts, business, dashboards, automations, browser, desktop control, skills, plugins, self-development, media generation.\n\
@@ -377,8 +397,10 @@ async fn turn_context(core: &Core, text: &str) -> String {
 }
 
 pub fn load(core: &Core, conv: &str) -> Result<Vec<Msg>> {
-    let rows = core.q("SELECT role,content,context,images,tool_calls,tool_call_id,tool_name FROM messages WHERE conv=? AND compacted=0 ORDER BY role='summary' DESC, id", &[&conv])?;
+    let rows = core.q("SELECT id,role,content,context,images,tool_calls,tool_call_id,tool_name FROM messages WHERE conv=? AND compacted=0 ORDER BY role='summary' DESC, id", &[&conv])?;
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    // Only the last two pictures stay in view. Sending all of them again with every message is slow.
+    let recent: Vec<i64> = rows.iter().rev().filter(|r| r["role"] == "user" && r["images"].as_str().is_some_and(|i| i.len() > 2)).take(2).filter_map(|r| r["id"].as_i64()).collect();
     Ok(repair(rows.iter().map(|r| {
         let (role, mut content) = (s(&r["role"]), s(&r["content"]));
         if role == "summary" {
@@ -388,7 +410,7 @@ pub fn load(core: &Core, conv: &str) -> Result<Vec<Msg>> {
             content = format!("{content}\n\n<context>\n{}\n</context>", s(&r["context"]));
         }
         Msg { role: if role == "summary" { "user".into() } else { role }, content,
-            images: serde_json::from_str(&s(&r["images"])).unwrap_or_default(), tool_calls: serde_json::from_str(&s(&r["tool_calls"])).unwrap_or_default(),
+            images: if r["id"].as_i64().is_some_and(|i| recent.contains(&i)) { serde_json::from_str(&s(&r["images"])).unwrap_or_default() } else { vec![] }, tool_calls: serde_json::from_str(&s(&r["tool_calls"])).unwrap_or_default(),
             tool_call_id: s(&r["tool_call_id"]), tool_name: s(&r["tool_name"]) }
     }).collect()))
 }

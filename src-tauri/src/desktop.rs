@@ -5,8 +5,7 @@ use base64::Engine;
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 
-pub async fn screenshot(core: &Core) -> Result<String> {
-    let dir = tempfile_dir(core)?;
+async fn capture(dir: &Path) -> Result<std::path::PathBuf> {
     let png = dir.join("screen.png");
     let p = png.to_string_lossy().into_owned();
     // PowerShell ships with Windows and can copy the screen without another program.
@@ -27,6 +26,62 @@ pub async fn screenshot(core: &Core) -> Result<String> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    if !std::fs::metadata(&png).is_ok_and(|m| m.len() > 0) {
+        bail!("the screenshot failed: {}", o.text);
+    }
+    Ok(png)
+}
+
+/// Where each monitor sits on the KDE desktop, from left to right: name, x, y, width, height.
+fn layout(kscreen: &str) -> Vec<(String, f64, f64, f64, f64)> {
+    let v: Value = serde_json::from_str(kscreen).unwrap_or_default();
+    let mut all: Vec<_> = v["outputs"].as_array().into_iter().flatten().filter(|o| o["enabled"] == true).filter_map(|o| {
+        let (n, scale) = (|k: &str, f: &str| o[k][f].as_f64(), o["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0));
+        Some((o["name"].as_str()?.to_string(), n("pos", "x")?, n("pos", "y")?, n("size", "width")? / scale, n("size", "height")? / scale))
+    }).collect();
+    all.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
+    all
+}
+
+/// One picture per monitor for the user, as (name, data URL).
+pub async fn monitors(core: &Core) -> Result<Vec<(String, String)>> {
+    let dir = tempfile_dir(core)?;
+    let out = async {
+        let png = capture(&dir).await?;
+        let found = match which("kscreen-doctor").filter(|_| which("ffmpeg").is_some()) {
+            Some(k) => {
+                let mut c = tokio::process::Command::new(k);
+                c.arg("-j");
+                crate::sandbox::run(c, None, Duration::from_secs(5)).await.map(|o| layout(o.text.split("\n[stderr]").next().unwrap_or(""))).unwrap_or_default()
+            }
+            // shortcut: one picture of the whole desktop, when other desktops than KDE matter
+            None => vec![],
+        };
+        let data = |mime: &str, p: &Path| anyhow::Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(p)?)));
+        if found.is_empty() {
+            return Ok(vec![("Desktop".to_string(), data("image/png", &png)?)]);
+        }
+        let (x0, y0) = found.iter().fold((f64::MAX, f64::MAX), |a, m| (a.0.min(m.1), a.1.min(m.2)));
+        let (w, h) = found.iter().fold((0f64, 0f64), |a, m| (a.0.max(m.1 + m.3 - x0), a.1.max(m.2 + m.4 - y0)));
+        let mut c = tokio::process::Command::new("ffmpeg");
+        c.args(["-loglevel", "error", "-y", "-i"]).arg(&png);
+        for (i, m) in found.iter().enumerate() {
+            // Shares of the whole picture, so that scaled screens fit too.
+            c.args(["-vf", &format!("crop=iw*{}:ih*{}:iw*{}:ih*{}", m.3 / w, m.4 / h, (m.1 - x0) / w, (m.2 - y0) / h), "-frames:v", "1", "-q:v", "3"]).arg(dir.join(format!("{i}.jpg")));
+        }
+        let o = crate::sandbox::run(c, None, Duration::from_secs(20)).await?;
+        if o.code != 0 {
+            bail!("cutting the screenshot failed: {}", o.text);
+        }
+        found.iter().enumerate().map(|(i, m)| Ok((m.0.clone(), data("image/jpeg", &dir.join(format!("{i}.jpg")))?))).collect()
+    }.await;
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+pub async fn screenshot(core: &Core) -> Result<String> {
+    let dir = tempfile_dir(core)?;
+    let png = capture(&dir).await?;
     let mut image = ("image/png", png.clone());
     if which("ffmpeg").is_some() {
         let jpg = dir.join("screen.jpg");
@@ -36,7 +91,7 @@ pub async fn screenshot(core: &Core) -> Result<String> {
             image = ("image/jpeg", jpg);
         }
     }
-    let bytes = std::fs::read(&image.1).with_context(|| format!("the screenshot failed: {}", o.text));
+    let bytes = std::fs::read(&image.1).context("the screenshot failed");
     let _ = std::fs::remove_dir_all(&dir);
     Ok(format!("data:{};base64,{}", image.0, base64::engine::general_purpose::STANDARD.encode(bytes?)))
 }
@@ -242,6 +297,13 @@ pub async fn input(_: &Core, actions: &[Value]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitors_are_read_from_left_to_right() {
+        let j = r#"{"outputs":[{"enabled":true,"name":"B","pos":{"x":1920,"y":0},"size":{"width":3840,"height":2160},"scale":2},{"enabled":false,"name":"C"},{"enabled":true,"name":"A","pos":{"x":0,"y":0},"size":{"width":1920,"height":1080},"scale":1}]}"#;
+        assert_eq!(layout(j), [("A".to_string(), 0.0, 0.0, 1920.0, 1080.0), ("B".to_string(), 1920.0, 0.0, 1920.0, 1080.0)]);
+        assert!(layout("").is_empty());
+    }
     #[test]
     fn keys() {
         assert_eq!((keysym("Return"), keysym("F5"), keysym("a"), keysym("nope")), (Some(0xff0d), Some(0xffc2), Some(0x61), None));
