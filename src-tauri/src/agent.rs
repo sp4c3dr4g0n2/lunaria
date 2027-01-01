@@ -209,6 +209,10 @@ async fn guarded(core: &Ctx, run: &mut Run, c: &ToolCall) -> Result<String> {
     if !run.only.is_empty() && !run.only.contains(&c.name.as_str()) {
         bail!("{} is not part of this step; use {}", c.name, run.only.join(", "));
     }
+    if let Err(e) = business::confine(core, &run.conv, &c.name, &c.args).await {
+        core.audit("agent", &c.name, "exec", "blocked", "not available to a business");
+        return Err(e);
+    }
     let mut risk = tools::check(core, &c.name, &c.args)?;
     // These outlive the run and would come back as trusted, so outside content must not be able to write them unseen.
     if run.tainted && risk == Risk::Write && matches!(c.name.as_str(), "automation_save" | "skill_save" | "plugin_create" | "self_dev" | "self_settings") {

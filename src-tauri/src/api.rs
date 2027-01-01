@@ -199,6 +199,7 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
         "business_generate" => text(business::generate(core, s("hint"), a["auto"] == true)),
         "business_money" => business::record(core, id()?, s("kind"), a["amount"].as_f64().unwrap_or(0.0), s("what"), true).map(|_| Value::Null),
         "business_money_confirm" => business::confirm(core, id()?).map(|_| Value::Null),
+        "business_browser" => crate::browser::show(core).map(|_| Value::Null),
         "business_next" => business::work_on(core, id()?).map(|_| Value::Null),
         "business_talk" => business::talk(core, id()?, s("text"), None).map(|_| Value::Null),
         "business_auto" => business::auto(core, id()?, a["on"] == true).map(|_| Value::Null),

@@ -413,6 +413,36 @@ pub fn automatic(core: &Core, conv: &str) -> bool {
     of_run(conv).is_some_and(|id| core.one("SELECT 1 AS x FROM businesses WHERE id=? AND auto=1", &[&id]).ok().flatten().is_some())
 }
 
+/// What work on a business may not use: the user's own Firefox, their screen, mouse and keyboard, and every way to hand
+/// the work to a run that has no such limits.
+pub fn barred(conv: &str, tool: &str) -> bool {
+    of_run(conv).is_some() && (crate::browser::firefox(tool) || ["screenshot", "desktop_input", "open", "background_task", "automation_save", "self_dev", "self_settings"].contains(&tool))
+}
+
+/// Refuses calls by which a business could reach the cards and sign-ins saved in the user's Firefox.
+pub async fn confine(core: &Core, conv: &str, tool: &str, args: &Value) -> Result<()> {
+    if of_run(conv).is_none() {
+        return Ok(());
+    }
+    if barred(conv, tool) {
+        bail!("{tool} is not available for work on a business. For websites call app_tools with app \"browser\": it has a browser of its own");
+    }
+    // Models write booleans in many ways; only a clear no counts as one.
+    let yes = |k: &str| !(args[k].is_null() || args[k] == false || args[k] == "false");
+    if tool == "shell" && (yes("unsandboxed") || !crate::sandbox::available()) {
+        bail!("work on a business runs commands only inside the sandbox");
+    }
+    let plugin = crate::plugins::exists(core, tool);
+    if plugin && !crate::sandbox::available() {
+        bail!("work on a business runs plugins only inside the sandbox");
+    }
+    // A Firefox that Lunaria opened listens on this computer, and the sandbox shares the network.
+    if ((tool == "shell" && yes("network")) || (plugin && crate::plugins::risk(core, tool) == crate::policy::Risk::Exec)) && crate::browser::firefox_open().await {
+        bail!("no network here while the user's Firefox can be controlled; use the browser from app_tools, or try again later");
+    }
+    Ok(())
+}
+
 /// Confirmed income minus everything spent or reserved.
 fn available(core: &Core, id: i64) -> Result<i64> {
     Ok(core.one("SELECT COALESCE(SUM(cents),0) AS n FROM money WHERE business_id=? AND status!='reported'", &[&id])?.and_then(|r| r["n"].as_i64()).unwrap_or(0))
@@ -467,7 +497,7 @@ pub fn spend(core: &Core, conv: &str) -> Result<()> {
 }
 
 /// Whether a browser action presses a button that pays.
-// shortcut: knows common English and Italian words only, and not mouse control of the screen; add words or a check there when a payment slips through.
+// shortcut: knows common English and Italian words only; add words when a payment slips through.
 pub fn buys(tool: &str, args: &Value) -> bool {
     crate::browser::is(tool) && ["_click", "_dblclick", "_tap", "_press"].iter().any(|e| tool.ends_with(e)) && pays(crate::browser::affects(tool, args)["element"].as_str().unwrap_or(""))
 }
@@ -485,7 +515,9 @@ fn short(dir: &Path) -> String {
 /// What every run for a business has to know.
 pub fn about(core: &Core, conv: &str) -> String {
     let Some((id, dir)) = of_run(conv).and_then(|id| Some((id, folder(core, id).ok()?))) else { return String::new() };
-    format!("\nThis conversation is only about business {id}. Use business_id {id}. Its files are in {}.\n{}\n", short(&dir), if automatic(core, conv) { format!("{ALONE} Available now: {:.2} euros.", available(core, id).unwrap_or(0) as f64 / 100.0) } else { String::new() })
+    format!("\nThis conversation is only about business {id}. Use business_id {id}. Its files are in {}.\n\
+        Websites: call app_tools with app \"browser\". That is a separate browser for businesses, without the user's cards or sign-ins; the user's Firefox, mouse, keyboard and screen are not available. \
+        When an account needs the user, ask them to press \"Open its browser\" on the page of this business and sign in there.\n{}\n", short(&dir), if automatic(core, conv) { format!("{ALONE} Available now: {:.2} euros.", available(core, id).unwrap_or(0) as f64 / 100.0) } else { String::new() })
 }
 
 static BUSY: Mutex<BTreeSet<i64>> = Mutex::new(BTreeSet::new());
@@ -743,6 +775,29 @@ mod tests {
         let save = crate::providers::ToolCall { id: "s".into(), name: "business_save".into(), args: json!({ "name": "A", "status": "building" }), extra: Value::Null };
         assert!(agent::step(&core, &mut run, &save).await.contains("Business 1 saved"), "no second business");
         assert!(pays("button \"Acquista ora\" [ref=e1]") && pays("link \"Pay €5\"") && !pays("button \"Display\"") && !pays(""));
+    }
+
+    #[tokio::test]
+    async fn a_business_cannot_reach_firefox() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
+        tool(&core, "business_save", &json!({ "name": "A" })).unwrap();
+        let no = json!({});
+        for conv in ["business-1", "run:business-1-step-x"] {
+            for t in ["mcp__browser__agent_browser_click", "desktop_input", "screenshot", "open", "background_task", "automation_save", "self_settings"] {
+                assert!(confine(&core, conv, t, &no).await.is_err(), "{t}");
+                assert!(confine(&core, "main", t, &no).await.is_ok(), "{t}");
+            }
+            for a in [json!({ "command": "firefox", "unsandboxed": true }), json!({ "command": "firefox", "unsandboxed": "true" })] {
+                assert!(confine(&core, conv, "shell", &a).await.is_err());
+            }
+            assert!(confine(&core, conv, "mcp__business_browser__agent_browser_click", &no).await.is_ok());
+            assert!(confine(&core, conv, "web_search", &no).await.is_ok());
+        }
+        let mut run = agent::Run { id: "r".into(), conv: "business-1".into(), cancel: Default::default(), tainted: false, active: ["open", "desktop_input"].map(String::from).into(), images: vec![], show: vec![], granted: Default::default(), only: &[] };
+        assert!(!crate::tools::specs(&core, &run).iter().any(|t| barred("business-1", &t.name)), "the model does not even see them");
+        run.conv = "main".into();
+        assert!(crate::tools::specs(&core, &run).iter().any(|t| t.name == "desktop_input"));
     }
 
     #[test]

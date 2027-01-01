@@ -29,7 +29,7 @@ automated searches after a few requests; Lunaria then pauses searching for ten m
 **Desktop control** takes screenshots with Spectacle or grim and moves the mouse through the desktop portal; the system asks
 you to allow it the first time. Clicking and typing were not tried.
 
-**Browser.** Works with Firefox only, through [agent-browser](https://github.com/vercel-labs/agent-browser). The assistant acts with your
+**Browser.** In conversations it works with Firefox only, and for businesses with a separate Chromium or Chrome, through [agent-browser](https://github.com/vercel-labs/agent-browser). The assistant acts with your
 sign-ins, and a misleading web page can try to steer it. Firefox can only be controlled if Lunaria opened it. While it is open that
 way, other programs on this computer could control it too, and websites can see that it is automated. Uploads and downloads are not available.
 

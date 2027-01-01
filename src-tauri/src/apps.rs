@@ -41,7 +41,7 @@ pub const APPS: &[App] = &[
     a("stencilcraft", "storytold/stencilcraft", "Diagrams"),
     a("blood", "anomalyco/blood", "The Blood programming language, made for AI agents (pre-alpha)"),
     a("baku", "anomalyco/baku", "Blender for agents, without a window"),
-    a("browser", "vercel-labs/agent-browser", "Lets the assistant use your own Firefox, with your sign-ins, in its own tabs"),
+    a("browser", "vercel-labs/agent-browser", "Lets the assistant use your own Firefox, with your sign-ins, in its own tabs. Businesses get a separate browser"),
     a("cloudflared", "cloudflare/cloudflared", "Secure tunnel that lets Telegram reach the app on this computer"),
 ];
 
@@ -209,6 +209,9 @@ pub async fn install(core: &Ctx, id: &str) -> Result<String> {
         return Err(e.context(format!("installing {id}")));
     }
     core.mcp.disconnect(id);
+    if id == "browser" {
+        core.mcp.disconnect(browser::OWN_SERVER);
+    }
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&tmp, &dest)?;
     shortcut(core, x);
@@ -244,6 +247,9 @@ fn shortcut(core: &Core, x: &App) {
 pub fn remove(core: &Core, id: &str) -> Result<()> {
     app(id)?;
     core.mcp.disconnect(id);
+    if id == "browser" {
+        core.mcp.disconnect(browser::OWN_SERVER);
+    }
     let _ = std::fs::remove_dir_all(dir(core, id));
     if let Some(f) = desktop_file(id) {
         let _ = std::fs::remove_file(f);
@@ -261,18 +267,21 @@ pub fn launch(core: &Core, id: &str) -> Result<()> {
 }
 
 /// Starts an app's tools for the agent. Its files are limited to the workspace.
-pub async fn connect(core: &Core, id: &str) -> Result<Vec<String>> {
+/// For a business, "browser" means the separate one.
+pub async fn connect(core: &Core, id: &str, business: bool) -> Result<Vec<String>> {
     let b = bin(core, app(id)?.id).with_context(|| format!("{id} is not installed; the user can install it in Tools > Apps"))?;
-    if core.mcp.status().get(id).is_none() {
+    let own = business && id == "browser";
+    let server = if own { browser::OWN_SERVER } else { id };
+    if core.mcp.status().get(server).is_none() {
         let ws = core.workspace.to_string_lossy().into_owned();
         if id == "browser" {
-            browser::connect(core, b).await?;
-            return Ok(mcp::names(core, id));
+            browser::connect(core, b, own).await?;
+            return Ok(mcp::names(core, server));
         }
         let args = if id == "baku" { json!(["mcp", "--session", "velatura"]) } else { json!(["mcp", "--headless", "--automation-read-root", ws, "--automation-write-root", ws]) };
         core.mcp.connect(core, &json!({ "name": id, "command": b, "args": args, "trusted": true })).await?;
     }
-    Ok(mcp::names(core, id))
+    Ok(mcp::names(core, server))
 }
 
 pub fn installed(core: &Core, agent_only: bool) -> Vec<&'static App> {
@@ -304,7 +313,7 @@ mod tests {
         let id = std::env::var("APP").unwrap_or("gridcraft".into());
         println!("{}", install(&core, &id).await.unwrap());
         println!("{}", list(&core));
-        println!("{:?}", connect(&core, &id).await.unwrap());
+        println!("{:?}", connect(&core, &id, false).await.unwrap());
         remove(&core, &id).unwrap();
         assert!(bin(&core, &id).is_none());
     }

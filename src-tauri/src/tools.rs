@@ -179,7 +179,7 @@ pub fn specs(core: &Core, run: &Run) -> Vec<ToolSpec> {
     let apps = !apps::installed(core, true).is_empty();
     let mut v: Vec<ToolSpec> = TOOLS.iter().filter(|t| t.group == "core" || run.active.contains(t.name) || (t.name == "app_tools" && apps)).map(|t| ToolSpec { name: t.name.into(), description: t.about.into(), schema: schema(t.params) }).collect();
     v.extend(plugins::specs(core).into_iter().chain(core.mcp.specs()).filter(|s| run.active.contains(&s.name)));
-    v.retain(|s| denied[&s.name] != "deny");
+    v.retain(|s| denied[&s.name] != "deny" && !business::barred(&run.conv, &s.name));
     v
 }
 
@@ -194,7 +194,7 @@ pub fn catalog(core: &Core) -> Vec<Value> {
 fn find(core: &Core, run: &mut Run, query: &str) -> String {
     let q = query.to_lowercase();
     let words: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).collect();
-    let mut hits: Vec<(usize, String, String)> = catalog(core).into_iter().filter(|t| t["group"] != "core").filter_map(|t| {
+    let mut hits: Vec<(usize, String, String)> = catalog(core).into_iter().filter(|t| t["group"] != "core" && !business::barred(&run.conv, t["name"].as_str().unwrap_or(""))).filter_map(|t| {
         let (n, g, a) = (t["name"].as_str()?.to_lowercase(), t["group"].as_str()?.to_lowercase(), t["about"].as_str()?.to_lowercase());
         let stem = |w: &str| w.trim_end_matches('s').to_string();
         let s: usize = words.iter().map(|w| { let w = stem(w); if n.contains(&w) { 5 } else if g.contains(&w) { 4 } else if a.contains(&w) { 1 } else { 0 } }).sum();
@@ -361,7 +361,7 @@ pub async fn exec(core: &Ctx, run: &mut Run, name: &str, args: &Value) -> Result
             Ok(format!("Changed. Before: {old}"))
         }
         "app_tools" => {
-            let names = apps::connect(core, s("app")).await?;
+            let names = apps::connect(core, s("app"), business::of_run(&run.conv).is_some()).await?;
             // Some apps bring hundreds of tools, far more than a model can take in at once.
             let q = s("query").to_lowercase();
             let words: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).collect();

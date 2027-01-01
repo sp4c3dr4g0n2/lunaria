@@ -20,7 +20,7 @@ The Rust core does not know about Tauri. `lib.rs` connects it to the window, tra
 | `work`, `automations` | Tasks, calendar, contacts; schedules and event triggers |
 | `telegram`, `remote` | The paired owner's private line, and the same interface inside Telegram |
 | `keys`, `apps`, `audio` | Key finder, installer for ArtCraft, Blood and Baku, microphone and speakers |
-| `browser` | The user's Firefox through agent-browser (WebDriver BiDi): starting it, allowed tools, what approvals show |
+| `browser` | The user's Firefox through agent-browser (WebDriver BiDi), and a separate Chromium for businesses: starting them, allowed tools, what approvals show |
 | `comms`, `whatsapp` | Email, Telegram, Discord; WhatsApp as a linked device |
 | `phone`, `line` | SIP account and calls; the sound of a call (RTP, SRTP, G.711), which `live` listens and speaks to |
 | `business`, `dashboards` | Evidence, plans, KPIs, financial model; validated widgets |
