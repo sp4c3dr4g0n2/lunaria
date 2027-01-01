@@ -174,7 +174,19 @@ fn private(ip: IpAddr) -> bool {
 
 // ---------------------------------------------------------------- the line
 
+/// What reached this computer during a call, to explain a silent line.
+#[derive(Clone, Copy)]
+pub struct Seen {
+    pub last: Instant,
+    pub sent: u32,
+    pub got: u32,
+    pub heard: u32,
+    /// Could not be decrypted.
+    pub locked: u32,
+}
+
 pub struct Line {
+    pub seen: Mutex<Seen>,
     sock: Arc<UdpSocket>,
     port: u16,
     key: [u8; 30],
@@ -192,7 +204,7 @@ impl Line {
             // RTP wants an even port.
             let port = 20000 + 2 * rand::random_range(0..20000u16);
             if let Ok(s) = UdpSocket::bind(("0.0.0.0", port)).await {
-                return Ok(Arc::new(Line { sock: Arc::new(s), port, key: rand::random::<[u8; 32]>()[..30].try_into()?, id: rand::random(), remote: watch::channel(None).0, heard: broadcast::channel(256).0, play: Default::default() }));
+                return Ok(Arc::new(Line { seen: Mutex::new(Seen { last: Instant::now(), sent: 0, got: 0, heard: 0, locked: 0 }), sock: Arc::new(s), port, key: rand::random::<[u8; 32]>()[..30].try_into()?, id: rand::random(), remote: watch::channel(None).0, heard: broadcast::channel(256).0, play: Default::default() }));
             }
         }
         bail!("no free port for the sound")
@@ -253,7 +265,9 @@ impl Line {
                         out.seal(&mut p, 12);
                     }
                     if let Some(to) = learned.or(r.at).filter(|_| r.at.is_some()) {
-                        let _ = self.sock.send_to(&p, to).await;
+                        if self.sock.send_to(&p, to).await.is_ok() {
+                            self.seen.lock().unwrap().sent += 1;
+                        }
                     }
                     // Many phones send nothing while nobody speaks, but the listener needs silence to know that a sentence ended.
                     if last.elapsed() > Duration::from_millis(160) {
@@ -264,6 +278,7 @@ impl Line {
                     let Ok((n, from)) = got else { continue };
                     let Some(r) = self.remote.borrow().clone() else { continue };
                     let mut p = buf[..n].to_vec();
+                    self.seen.lock().unwrap().got += 1;
                     if n < 13 || p[0] >> 6 != 2 || p[1] & 127 != r.pt {
                         continue;
                     }
@@ -278,7 +293,7 @@ impl Line {
                             if inn.as_ref().is_none_or(|i| i.0 != k) {
                                 inn = Some((k, Srtp::new(&k)));
                             }
-                            if !inn.as_mut().is_some_and(|i| i.1.open(&mut p, head)) { continue; }
+                            if !inn.as_mut().is_some_and(|i| i.1.open(&mut p, head)) { self.seen.lock().unwrap().locked += 1; continue; }
                         }
                         // Without encryption only the announced address counts, unless a router hides it.
                         None => if !learned.map_or(r.at.is_none_or(|a| a.ip() == from.ip() || private(a.ip())), |l| l.ip() == from.ip()) { continue; }
@@ -288,6 +303,7 @@ impl Line {
                     expect = Some((stream, n.wrapping_add(1)));
                     learned = Some(from);
                     last = Instant::now();
+                    { let mut s = self.seen.lock().unwrap(); (s.last, s.heard) = (last, s.heard + 1); }
                     let pad = if p[0] & 32 != 0 { p.last().copied().unwrap_or(0) as usize } else { 0 };
                     let body = &p[head..p.len().saturating_sub(pad).max(head)];
                     let pcm = body.iter().flat_map(|b| { let s = r.law.decode(*b); let mid = ((before as i32 + s as i32) / 2) as i16; before = s; [mid, s] }).collect();

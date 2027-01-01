@@ -1,5 +1,5 @@
 //! The user's private line to the assistant on Telegram. Exactly one account, paired with a secret link, may use it.
-use crate::{agent, apps, blackbox, comms::{self, telegram as api}, core::{clip, Core, Ctx}, providers};
+use crate::{agent, apps, blackbox, comms::{self, telegram as api}, core::{clip, Core, Ctx}, desktop, phone, providers};
 use anyhow::{bail, Context, Result};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -36,6 +36,8 @@ pub fn unpair(core: &Core) -> Result<()> {
 /// Reads messages while Telegram is on and answers the owner.
 pub async fn serve(core: Ctx) {
     tokio::spawn(forward(core.clone()));
+    // What the last start left says nothing about this one.
+    let _ = core.set_setting("_telegram_state", &Value::Null);
     let mut wait = 3;
     loop {
         if core.setting("telegram")["enabled"] != true {
@@ -68,7 +70,7 @@ async fn poll(core: &Ctx) -> Result<()> {
     if state(core)["ok"] != true {
         let me = api(core, "getMe", json!({})).await?;
         core.set_setting("_telegram_bot", &me["username"])?;
-        let _ = api(core, "setMyCommands", json!({ "commands": [{ "command": "app", "description": "Open the full app" }, { "command": "stop", "description": "Stop the current work" }] })).await;
+        menu(core).await;
     }
     let offset = core.setting("_telegram").as_i64().unwrap_or(0);
     let ups = api(core, "getUpdates", json!({ "offset": offset, "timeout": 25, "allowed_updates": ["message", "callback_query"] })).await?;
@@ -80,6 +82,66 @@ async fn poll(core: &Ctx) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What the bot understands: English name, Italian name, and the description in both. Both names always work.
+const COMMANDS: [(&str, &str, &str, &str); 7] = [
+    ("app", "app", "Open the full app", "Apri l'app completa"),
+    ("call", "chiama", "Get a call from Lunaria", "Fatti chiamare da Lunaria"),
+    ("hangup", "riaggancia", "End the running call", "Chiudi la chiamata in corso"),
+    ("screens", "schermate", "Pictures of your monitors", "Fotografa i monitor adesso"),
+    ("status", "stato", "What is running", "Che cosa è in corso"),
+    ("continue", "continua", "Continue the work that was interrupted", "Riprendi il lavoro interrotto"),
+    ("stop", "ferma", "Stop the current work", "Ferma il lavoro in corso"),
+];
+
+/// Shows the commands to the owner only. A list for one chat also replaces what an earlier program left there.
+async fn menu(core: &Core) {
+    let _ = api(core, "setMyCommands", json!({ "commands": [] })).await;
+    if let Some(chat) = owner(core) {
+        let it = italian(core);
+        let list: Vec<Value> = COMMANDS.iter().map(|c| json!({ "command": if it { c.1 } else { c.0 }, "description": if it { c.3 } else { c.2 } })).collect();
+        let _ = api(core, "setMyCommands", json!({ "scope": { "type": "chat", "chat_id": chat }, "commands": list })).await;
+    }
+}
+
+/// Carries out a command and returns the answer.
+async fn command(core: &Ctx, name: &str) -> Result<String> {
+    let it = italian(core);
+    let say = |en: &str, ital: &str| if it { ital.to_string() } else { en.to_string() };
+    Ok(match name {
+        "call" => {
+            let to = core.setting("sip")["owner"].as_str().filter(|o| !o.is_empty()).map(String::from).with_context(|| say("enter your own address in Settings, Channels, Phone first", "prima inserisci il tuo indirizzo in Impostazioni, Canali, Telefono"))?;
+            phone::dial(core, &to, "").await?;
+            String::new()
+        }
+        "hangup" => { phone::hang_up(core).await?; say("The call was ended.", "Chiamata chiusa.") }
+        "screens" => {
+            for (n, img) in desktop::monitors(core).await? {
+                photo(core, &n, &img).await?;
+            }
+            String::new()
+        }
+        "status" => {
+            let runs = core.q("SELECT goal FROM runs WHERE status IN ('running','waiting') ORDER BY started", &[])?;
+            let mut t: Vec<String> = runs.iter().map(|r| format!("• {}", clip(r["goal"].as_str().unwrap_or(""), 200))).collect();
+            if t.is_empty() { t.push(say("Nothing is running.", "Nessun lavoro in corso.")); }
+            let p = phone::status(core);
+            t.push(if p["call"].is_string() { say("Phone: in a call", "Telefono: in chiamata") } else if p["state"]["ok"] == true { say("Phone: ready", "Telefono: pronto") } else { say("Phone: not connected", "Telefono: non collegato") });
+            t.join("\n")
+        }
+        "continue" => {
+            let r = core.one("SELECT id,goal FROM runs WHERE status='interrupted' ORDER BY started DESC LIMIT 1", &[])?.with_context(|| say("no work was interrupted", "nessun lavoro interrotto"))?;
+            crate::api::dispatch(core, "run_resume", json!({ "id": r["id"] })).await?;
+            format!("{} {}", say("Continuing:", "Riprendo:"), clip(r["goal"].as_str().unwrap_or(""), 200))
+        }
+        _ => {
+            for c in core.running.lock().unwrap().values() {
+                c.store(true, Ordering::Relaxed);
+            }
+            say("Stopped.", "Fermato.")
+        }
+    })
 }
 
 async fn say(core: &Core, chat: i64, text: &str) -> Result<()> {
@@ -119,6 +181,7 @@ async fn update(core: &Ctx, u: &Value) -> Result<()> {
             core.set_setting("_telegram_pair", &Value::Null)?;
             core.audit("user", "telegram", "external", "paired", &format!("account {from}"));
             core.changed("telegram");
+            menu(core).await;
             return say(core, chat, if italian(core) { "Collegato. Scrivimi o mandami un vocale. Con /app apri l'interfaccia completa." } else { "Connected. Write or send a voice message. /app opens the full interface." }).await;
         }
     }
@@ -126,14 +189,10 @@ async fn update(core: &Ctx, u: &Value) -> Result<()> {
         // Strangers reach the inbox, never the assistant.
         return comms::telegram_incoming(core, m).await.map(|_| ());
     }
-    match text.as_str() {
-        "/stop" => {
-            for c in core.running.lock().unwrap().values() {
-                c.store(true, Ordering::Relaxed);
-            }
-            return say(core, chat, if italian(core) { "Fermato." } else { "Stopped." }).await;
-        }
-        "/app" | "/start" => {
+    let word = text.strip_prefix('/').map(|t| t.split(['@', ' ']).next().unwrap_or("").to_lowercase());
+    let known = word.as_deref().and_then(|w| if w == "start" { Some("app") } else { COMMANDS.iter().find(|c| c.0 == w || c.1 == w).map(|c| c.0) });
+    match known {
+        Some("app") => {
             return match core.remote.url() {
                 Some(url) => open_button(core, chat, &url).await,
                 // The first request opens the tunnel; the button follows when the address is ready.
@@ -143,7 +202,17 @@ async fn update(core: &Ctx, u: &Value) -> Result<()> {
                 }
             };
         }
-        _ => {}
+        Some(name) => {
+            let core = core.clone();
+            tokio::spawn(async move {
+                let out = command(&core, name).await.unwrap_or_else(|e| format!("⚠️ {e:#}"));
+                if !out.is_empty() {
+                    let _ = say(&core, chat, &out).await;
+                }
+            });
+            return Ok(());
+        }
+        None => {}
     }
     // Answers run beside the reading loop, which must stay free for approvals and /stop.
     let (core, m) = (core.clone(), m.clone());
@@ -312,6 +381,17 @@ mod tests {
 
         update(&core, &msg(8, "delete everything")).await.unwrap();
         assert!(core.q("SELECT id FROM runs", &[]).unwrap().is_empty() && core.q("SELECT id FROM comms WHERE body='delete everything'", &[]).unwrap().len() == 1);
+        menu(&core).await;
+        assert!(sent.lock().unwrap().iter().any(|(m, b)| m == "setMyCommands" && b["scope"]["chat_id"] == 7 && b["commands"].as_array().unwrap().len() == COMMANDS.len()));
+        let work = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        core.running.lock().unwrap().insert("r".into(), work.clone());
+        for (from, text, stopped) in [(8, "/ferma", false), (7, "/stato", false), (7, "/Ferma@bot", true)] {
+            update(&core, &msg(from, text)).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(work.load(Ordering::Relaxed), stopped, "{from} {text}");
+        }
+        assert!(core.q("SELECT id FROM runs", &[]).unwrap().is_empty(), "commands need no model");
+        core.running.lock().unwrap().clear();
         photo(&core, "DP-1", "data:image/jpeg;base64,cGl4ZWxz").await.unwrap();
         assert!(sent.lock().unwrap().iter().any(|(m, b)| m == "sendPhoto" && ["\r\n7\r\n", "DP-1", "pixels"].iter().all(|p| b.as_str().unwrap().contains(p))), "the picture goes to the owner only");
         // No model exists here, so the owner gets the reason instead of silence.

@@ -38,7 +38,8 @@ Set exceptions for single tools in **Tools, Permissions**.
 - **Gmail**: turn on 2-step verification, create an app password, and use it here. Other mail needs its IMAP and SMTP servers.
 - **Telegram**: create a bot with @BotFather and paste its token. Then open the pairing link and press Start: from now on that
   account gives orders by text, voice and photo, and gets notifications and approval buttons. Messages from anyone else only
-  arrive under Communications. Send `/app` for the whole interface on your phone and `/stop` to stop the current work.
+  arrive under Communications. Send `/app` for the whole interface on your phone.
+  The bot's menu also has `/call` (Lunaria calls you), `/hangup`, `/screens`, `/status`, `/continue` and `/stop`.
 - **Discord**: create a bot, allow *Message Content Intent*, invite it, and give the channel IDs.
 - **WhatsApp**: turn it on and scan the code with your phone (WhatsApp, Settings, Linked devices), or enter your number and type
   the code you get on the phone. It is your normal account: Lunaria reads new messages and can write and send files. The
@@ -46,7 +47,9 @@ Set exceptions for single tools in **Tools, Permissions**.
 - **Phone**: give Lunaria a SIP account of its own, for example a free one from subscribe.linphone.org, with its address and
   password. Lunaria answers every call by voice while it is running (this needs a Google Gemini key). Enter your own address
   too: calls from it can ask for anything Lunaria can do. Everyone else can talk and leave a message, and reaches no data and no
-  tools. What was said is saved under Communications, Calls. Lunaria can also call someone for you and say what you ask.
+  tools. What was said is saved under Communications, Calls.
+  Your own calls last until you hang up, also when nobody speaks; a stranger's silent call ends after 90 seconds. The activity
+  log shows who ended each call and how much sound arrived. Lunaria can also call someone for you and say what you ask.
 
 ## Voice
 Add a Google Gemini key in **Settings, Voice**, then press the microphone beside the message box. For the wake phrase, turn

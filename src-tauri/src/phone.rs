@@ -193,6 +193,13 @@ struct Call {
     caller: Arc<Caller>,
     done: Option<oneshot::Sender<Result<String, String>>>,
     began: Instant,
+    /// The last time the other phone said that the call exists, the last question, and how often it denied it.
+    alive: Instant,
+    asked: Instant,
+    gone: u8,
+    warned: bool,
+    /// Their program and where their sound goes, for the log.
+    about: String,
 }
 
 struct Account {
@@ -213,12 +220,34 @@ struct Station<'a> {
     asked: HashMap<String, Req>,
     reg: (String, String, u32),
     renew: Option<Instant>,
-    call: Option<Call>,
+    /// Outlives this connection: the sound does not run over it.
+    call: &'a mut Option<Call>,
     over: mpsc::Sender<String>,
 }
 
 fn tag() -> String {
     format!("{}{}", new_id(), new_id())
+}
+
+fn about(m: &Msg) -> String {
+    let agent = Some(m.one("user-agent")).filter(|a| !a.is_empty()).unwrap_or(m.one("server"));
+    format!("{} | {}", clip(agent, 80), m.body.lines().filter(|l| l.starts_with("c=") || l.starts_with("m=")).collect::<Vec<_>>().join(" "))
+}
+
+/// Forgets the call. The voice session notices and stores what was said.
+fn finish(core: &Core, call: &mut Option<Call>, why: &str) {
+    let Some(mut c) = call.take() else { return };
+    c.caller.end.store(true, Ordering::Relaxed);
+    if let Some(s) = c.sound.take() {
+        s.abort();
+        let n = *c.line.seen.lock().unwrap();
+        core.audit("system", "phone call", "external", "ended", &format!("{why} After {} s. Sound packets: {} sent, {} arrived, {} heard, {} not decrypted.{} {}", c.began.elapsed().as_secs(), n.sent, n.got, n.heard, n.locked, if c.confirm.is_empty() { " Never confirmed by the other phone." } else { "" }, c.about));
+    }
+    if let Some(d) = c.done.take() {
+        let _ = d.send(Err(why.into()));
+    }
+    *core.phone.with.lock().unwrap() = None;
+    core.changed("phone");
 }
 
 /// An error that trying again cannot cure.
@@ -245,15 +274,15 @@ impl Station<'_> {
         tokio::time::timeout(Duration::from_secs(10), self.out.write_all(s.as_bytes())).await.context("the SIP server stopped reading")??;
         Ok(self.out.flush().await?)
     }
-    fn compose(&self, q: &Req, method: &str, branch: &str, auth: &str) -> String {
-        let (body, extra): (&str, Vec<&String>) = if ["ACK", "CANCEL"].contains(&method) { ("", q.extra.iter().filter(|e| e.starts_with("Route:")).collect()) } else { (&q.body, q.extra.iter().collect()) };
-        format!("{method} {} SIP/2.0\r\nVia: SIP/2.0/{} {};rport;branch={branch}\r\nMax-Forwards: 70\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {} {method}\r\n{}{auth}User-Agent: Lunaria\r\n{}Content-Length: {}\r\n\r\n{body}",
+    fn compose(&self, q: &Req, method: &str, branch: &str) -> String {
+        let (body, extra): (&str, Vec<&String>) = if ["ACK", "CANCEL"].contains(&method) { ("", q.extra.iter().filter(|e| ["Route:", "Authorization:", "Proxy-Authorization:"].iter().any(|k| e.starts_with(k))).collect()) } else { (&q.body, q.extra.iter().collect()) };
+        format!("{method} {} SIP/2.0\r\nVia: SIP/2.0/{} {};rport;branch={branch}\r\nMax-Forwards: 70\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {} {method}\r\n{}User-Agent: Lunaria\r\n{}Content-Length: {}\r\n\r\n{body}",
             q.uri, self.transport(), self.ip, q.from, q.to, q.call, q.cseq, extra.iter().map(|e| format!("{e}\r\n")).collect::<String>(), if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" }, body.len())
     }
-    async fn ask(&mut self, mut q: Req, auth: &str) -> Result<()> {
+    async fn ask(&mut self, mut q: Req) -> Result<()> {
         q.at = Instant::now();
         let branch = format!("z9hG4bK{}", tag());
-        let text = self.compose(&q, q.method, &branch, auth);
+        let text = self.compose(&q, q.method, &branch);
         if let (true, Some(c)) = (q.method == "INVITE", self.call.as_mut().filter(|c| c.id == q.call)) {
             c.sent = Some((branch.clone(), q.clone()));
             c.ringing = false;
@@ -266,7 +295,7 @@ impl Station<'_> {
         let me = self.me();
         let extra = vec![format!("{};+sip.instance=\"<urn:uuid:{}>\";expires={seconds}", self.contact(), self.a.instance), format!("Expires: {seconds}"), "Supported: path, outbound".into()];
         let q = Req { method: "REGISTER", uri: format!("sip:{}", self.a.domain), to: format!("<{me}>"), from: format!("<{me}>;tag={}", self.reg.1), call: self.reg.0.clone(), cseq: self.reg.2, extra, body: String::new(), tried: false, at: Instant::now() };
-        self.ask(q, "").await
+        self.ask(q).await
     }
     fn reply_text(&self, q: &Msg, code: u16, reason: &str, tag: &str, sdp: &str) -> String {
         let copy = |k: &str, name: &str| q.h.get(k).into_iter().flatten().map(|v| format!("{name}: {v}\r\n")).collect::<String>();
@@ -286,30 +315,20 @@ impl Station<'_> {
         c.cseq += 1;
         Some(Req { method, uri: c.contact.clone(), to: format!("<sip:{}>;tag={}", c.who, c.their_tag), from: format!("<{me}>;tag={}", c.my_tag), call: c.id.clone(), cseq: c.cseq, extra: c.route.iter().map(|r| format!("Route: {r}")).collect(), body: String::new(), tried: false, at: Instant::now() })
     }
-    /// Forgets the call. The voice session notices and stores what was said.
     fn finish(&mut self, why: &str) {
-        let Some(mut c) = self.call.take() else { return };
-        c.caller.end.store(true, Ordering::Relaxed);
-        if let Some(s) = c.sound.take() {
-            s.abort();
-        }
-        if let Some(d) = c.done.take() {
-            let _ = d.send(Err(why.into()));
-        }
-        *self.core.phone.with.lock().unwrap() = None;
-        self.core.changed("phone");
+        finish(self.core, self.call, why);
     }
     async fn hang_up(&mut self) -> Result<()> {
         let Some(c) = self.call.as_mut() else { return Ok(()) };
         if c.active {
             let q = self.within("BYE").context("no call")?;
             self.finish("The call was ended.");
-            return self.ask(q, "").await;
+            return self.ask(q).await;
         }
         // An invitation can be cancelled only after the first reaction to it.
         c.cancel = true;
         if let (true, Some((branch, q))) = (c.ringing, c.sent.clone()) {
-            let t = self.compose(&q, "CANCEL", &branch, "");
+            let t = self.compose(&q, "CANCEL", &branch);
             self.write(&t).await?;
         }
         Ok(())
@@ -343,8 +362,8 @@ impl Station<'_> {
         let caller = Arc::new(Caller { line: line.clone(), end: Default::default(), who: to.clone(), owner, outgoing: true, purpose, transcript: Default::default() });
         let (id, my_tag, me) = (tag(), new_id(), self.me());
         let q = Req { method: "INVITE", uri: format!("sip:{to}"), to: format!("<sip:{to}>"), from: format!("<{me}>;tag={my_tag}"), call: id.clone(), cseq: 1, extra: vec![self.contact(), "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, UPDATE, NOTIFY, MESSAGE".into()], body: line.offer(self.ip.rsplit_once(':').map_or("", |x| x.0), secure), tried: false, at: Instant::now() };
-        self.call = Some(Call { id, who: to, my_tag, their_tag: String::new(), contact: String::new(), route: vec![], cseq: 1, invite: None, sent: None, ringing: false, cancel: false, active: false, secure, again: None, confirm: String::new(), line, sound: None, caller, done, began: Instant::now() });
-        self.ask(q, "").await
+        *self.call = Some(Call { id, who: to, my_tag, their_tag: String::new(), contact: String::new(), route: vec![], cseq: 1, invite: None, sent: None, ringing: false, cancel: false, active: false, secure, again: None, confirm: String::new(), line, sound: None, caller, done, began: Instant::now(), alive: Instant::now(), asked: Instant::now(), gone: 0, warned: false, about: String::new() });
+        self.ask(q).await
     }
 
     async fn response(&mut self, r: Msg) -> Result<()> {
@@ -372,24 +391,39 @@ impl Station<'_> {
         }
         self.asked.remove(&branch);
         if q.method == "INVITE" && r.code >= 300 {
-            let t = self.compose(&Req { to: r.one("to").into(), ..q.clone() }, "ACK", &branch, "");
+            let t = self.compose(&Req { to: r.one("to").into(), ..q.clone() }, "ACK", &branch);
             self.write(&t).await?;
         }
         let (ask, give) = if r.code == 407 { ("proxy-authenticate", "Proxy-Authorization") } else { ("www-authenticate", "Authorization") };
         if [401, 407].contains(&r.code) && !q.tried {
             if let Some(p) = digest(r.h.get(ask).map_or(&[], Vec::as_slice), q.method, &q.uri, &self.a.user, &self.a.pass, &new_id()) {
-                let q = Req { cseq: q.cseq + 1, tried: true, ..q };
+                let mut q = Req { cseq: q.cseq + 1, tried: true, ..q };
+                // Kept with the request, because the confirmation of an answered call must repeat it.
+                q.extra.push(format!("{give}: {p}"));
                 if q.method == "REGISTER" {
                     self.reg.2 = q.cseq;
                 } else if let (true, Some(c)) = (mine, self.call.as_mut()) {
                     c.cseq = c.cseq.max(q.cseq);
                 }
-                return self.ask(q, &format!("{give}: {p}\r\n")).await;
+                return self.ask(q).await;
             }
         }
         match q.method {
             "REGISTER" => self.registered(&q, &r).await,
             "INVITE" if mine => self.answered(&q, &r).await,
+            "OPTIONS" if mine => {
+                if let Some(c) = self.call.as_mut() {
+                    match r.code {
+                        481 => c.gone += 1,
+                        408 | 480 | 500.. => {}
+                        _ => (c.alive, c.gone) = (Instant::now(), 0),
+                    }
+                    if c.gone > 1 {
+                        self.finish("The other phone says that the call is over.");
+                    }
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -433,9 +467,10 @@ impl Station<'_> {
         c.their_tag = person(r.one("to")).1;
         c.contact = Some(person(r.one("contact")).0).filter(|u| !u.is_empty()).unwrap_or(q.uri.clone());
         c.route = r.h.get("record-route").map(|v| v.iter().rev().cloned().collect()).unwrap_or_default();
-        let (uri, route, cancelled, secure) = (c.contact.clone(), c.route.iter().map(|r| format!("Route: {r}")).collect(), c.cancel, c.secure);
+        let (uri, route, cancelled, secure) = (c.contact.clone(), c.route.iter().map(|r| format!("Route: {r}")).chain(q.extra.iter().filter(|e| e.contains("uthorization: ")).cloned()).collect(), c.cancel, c.secure);
+        c.about = about(r);
         let accepted = c.line.accept(&r.body, secure);
-        let t = self.compose(&Req { uri, to: r.one("to").into(), extra: route, ..q.clone() }, "ACK", &format!("z9hG4bK{}", tag()), "");
+        let t = self.compose(&Req { uri, to: r.one("to").into(), extra: route, ..q.clone() }, "ACK", &format!("z9hG4bK{}", tag()));
         self.write(&t).await?;
         let Some(c) = self.call.as_mut() else { return Ok(()) };
         (c.confirm, c.active) = (t, true);
@@ -459,7 +494,7 @@ impl Station<'_> {
         let inside = !person(q.one("to")).1.is_empty();
         let ip = self.ip.rsplit_once(':').map_or("", |x| x.0).to_string();
         match q.method.as_str() {
-            "ACK" => { if let (true, Some(c)) = (mine, self.call.as_mut()) { c.again = None; } Ok(()) }
+            "ACK" => { if let (true, Some(c)) = (mine, self.call.as_mut()) { c.again = None; c.confirm = "yes".into(); } Ok(()) }
             "BYE" => {
                 self.reply(&q, if mine { 200 } else { 481 }, if mine { "OK" } else { "Call Does Not Exist" }, "").await?;
                 if mine { self.finish("They hung up."); }
@@ -505,7 +540,8 @@ impl Station<'_> {
         let caller = Arc::new(Caller { line: line.clone(), end: Default::default(), owner: owner(self.core).is_some_and(|o| o == who), who: who.clone(), outgoing: false, purpose: String::new(), transcript: Default::default() });
         let ok = self.reply_text(&q, 200, "OK", &my_tag, &sdp);
         let contact = Some(person(q.one("contact")).0).filter(|u| !u.is_empty()).unwrap_or(uri);
-        self.call = Some(Call { id: q.one("call-id").into(), who, my_tag, their_tag, contact, route: q.h.get("record-route").cloned().unwrap_or_default(), cseq: 100, invite: Some(q), sent: None, ringing: false, cancel: false, active: false, secure: false, again: Some((ok.clone(), Instant::now(), Duration::from_millis(500))), confirm: String::new(), line, sound: None, caller, done: None, began: Instant::now() });
+        let about = about(&q);
+        *self.call = Some(Call { id: q.one("call-id").into(), who, my_tag, their_tag, contact, route: q.h.get("record-route").cloned().unwrap_or_default(), cseq: 100, invite: Some(q), sent: None, ringing: false, cancel: false, active: false, secure: false, again: Some((ok.clone(), Instant::now(), Duration::from_millis(500))), confirm: String::new(), line, sound: None, caller, done: None, began: Instant::now(), alive: Instant::now(), asked: Instant::now(), gone: 0, warned: false, about });
         self.write(&ok).await?;
         self.talk();
         Ok(())
@@ -535,7 +571,27 @@ impl Station<'_> {
             if c.began.elapsed() > Duration::from_secs(32) {
                 c.again = None;
             }
-            self.write(&t).await?;
+            return self.write(&t).await;
+        }
+        if !c.active {
+            return Ok(());
+        }
+        let n = *c.line.seen.lock().unwrap();
+        if n.heard == 0 && !c.warned && c.began.elapsed() > Duration::from_secs(10) {
+            c.warned = true;
+            let why = if n.locked > 0 { "their sound arrives but cannot be decrypted" } else if n.got > 0 { "their sound arrives in an unexpected form" } else { "no sound arrives from their phone. Check that the calling app may use the microphone" };
+            self.core.notify("Phone", &format!("Lunaria cannot hear the other side: {why}."));
+        }
+        // Silence never ends a call. The other phone is asked whether the call still exists.
+        if n.last.elapsed() < Duration::from_secs(20) {
+            c.alive = now;
+        } else if c.alive.elapsed() > Duration::from_secs(600) {
+            return self.hang_up().await;
+        } else if c.asked.elapsed() > Duration::from_secs(20) {
+            c.asked = now;
+            if let Some(q) = self.within("OPTIONS") {
+                return self.ask(q).await;
+            }
         }
         Ok(())
     }
@@ -560,7 +616,11 @@ pub fn status(core: &Core) -> Value {
 
 /// Keeps the account connected while the phone is on.
 pub async fn serve(core: Ctx) {
+    // What the last start left says nothing about this one.
+    state(&core, Value::Null);
     let mut wait = 3;
+    let mut call = None;
+    let (over, mut ended) = mpsc::channel(4);
     loop {
         let s = core.setting("sip");
         if s["enabled"] != true {
@@ -570,36 +630,27 @@ pub async fn serve(core: Ctx) {
         }
         let began = Instant::now();
         let r = tokio::select! {
-            r = connect(&core, &s) => r,
+            r = connect(&core, &s, &mut call, &over, &mut ended) => r,
             // A changed account starts over.
-            _ = core.phone.wake.notified() => { end(&core); wait = 3; continue; }
+            _ = core.phone.wake.notified() => { finish(&core, &mut call, "The account was changed."); core.phone.orders.lock().unwrap().take(); wait = 3; continue; }
         };
-        end(&core);
+        core.phone.orders.lock().unwrap().take();
+        // A running call goes on while the connection comes back.
+        if call.as_ref().is_some_and(|c: &Call| !c.active) {
+            finish(&core, &mut call, "The connection to the SIP service was lost.");
+        }
         let e = r.err().unwrap_or_else(|| anyhow::anyhow!("the connection was closed"));
         state(&core, json!({ "error": format!("{e:#}") }));
         if began.elapsed() > Duration::from_secs(120) {
             wait = 3;
         }
-        let pause = if e.is::<Refused>() { 3600 } else { wait };
+        let pause = if e.is::<Refused>() { 3600 } else if call.is_some() { 1 } else { wait };
         let _ = tokio::time::timeout(Duration::from_secs(pause), core.phone.wake.notified()).await;
         wait = (wait * 2).min(60);
     }
 }
 
-fn end(core: &Core) {
-    core.phone.orders.lock().unwrap().take();
-    core.phone.with.lock().unwrap().take();
-}
-
-/// Ends the voice session too when the connection is lost or the account changes.
-struct Hold<'a>(Station<'a>);
-impl Drop for Hold<'_> {
-    fn drop(&mut self) {
-        self.0.finish("The connection to the SIP service was lost.");
-    }
-}
-
-async fn connect(core: &Ctx, s: &Value) -> Result<()> {
+async fn connect(core: &Ctx, s: &Value, call: &mut Option<Call>, over: &mpsc::Sender<String>, ended: &mut mpsc::Receiver<String>) -> Result<()> {
     let full = address(s["address"].as_str().unwrap_or(""), "sip.linphone.org").context("the SIP address is not valid, for example name@sip.linphone.org")?;
     let (user, domain) = full.split_once('@').context("the SIP address has no domain")?;
     let (host, port) = domain.split_once(':').map_or((domain, None), |(h, p)| (h, p.parse::<u16>().ok()));
@@ -621,11 +672,9 @@ async fn connect(core: &Ctx, s: &Value) -> Result<()> {
         let (r, w) = tokio::io::split(tokio::time::timeout(Duration::from_secs(12), t.connect(host, sock)).await.context("the SIP server does not answer")?.context("the SIP server's encryption")?);
         (Box::new(r), Box::new(w))
     };
-    let (over, mut ended) = mpsc::channel(4);
     let (orders, mut ordered) = mpsc::channel(4);
     *core.phone.orders.lock().unwrap() = Some(orders);
-    let mut st = Hold(Station { core, a: Account { user: user.into(), domain: domain.into(), pass, tcp, instance }, out, public: ip.clone(), ip, asked: HashMap::new(), reg: (tag(), new_id(), 0), renew: None, call: None, over });
-    let st = &mut st.0;
+    let mut st = Station { core, a: Account { user: user.into(), domain: domain.into(), pass, tcp, instance }, out, public: ip.clone(), ip, asked: HashMap::new(), reg: (tag(), new_id(), 0), renew: None, call, over: over.clone() };
     st.register(600).await?;
     let mut read = read;
     let (mut buf, mut chunk) = (Vec::new(), vec![0u8; 16384]);
@@ -793,6 +842,9 @@ mod tests {
             let main = core.q("SELECT id FROM messages WHERE conv='main'", &[]).unwrap().len();
             assert_eq!(main > 0, who == "boss", "a stranger's words stay out of the main conversation");
         }
+
+        let log = core.q("SELECT detail FROM audit WHERE decision='ended' ORDER BY id", &[]).unwrap();
+        assert!(log.len() == 2 && log[1]["detail"].as_str().unwrap().starts_with("They hung up."), "the log says who ended each call: {log:?}");
 
         let c = core.clone();
         let call = tokio::spawn(async move { dial(&c, "carlo", "say hello").await });

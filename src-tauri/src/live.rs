@@ -129,7 +129,15 @@ fn setup(core: &Core, preroll: usize, resume: &Option<String>, phone: Option<&Ca
             f = json!({ "name": "end_call", "description": "Hang up after saying goodbye.", "parameters": { "type": "OBJECT", "properties": {} } });
         }
     }
+    if let (Some(c), None) = (phone, resume) {
+        let before = c.transcript.lock().unwrap();
+        if !before.is_empty() {
+            system.push_str(&format!("\nThe connection was interrupted for a moment. Continue this conversation without greeting again:\n{}", before.chars().skip(before.chars().count().saturating_sub(6000)).collect::<String>()));
+        }
+    }
     json!({ "setup": { "model": format!("models/{model}"),
+        // Without it a conversation ends when its memory is full, after about 15 minutes.
+        "contextWindowCompression": { "slidingWindow": {} },
         "generationConfig": { "responseModalities": ["AUDIO"], "speechConfig": { "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": c["voice"].as_str().unwrap_or("Kore") } } } },
         "systemInstruction": { "parts": [{ "text": system }] }, "tools": [{ "functionDeclarations": [f] }],
         "inputAudioTranscription": {}, "outputAudioTranscription": {},
@@ -176,17 +184,26 @@ async fn session(core: &Ctx, url: &str, key: &str, mut preroll: Vec<i16>, phone:
         if phone.is_none() {
             core.emit("live", json!({ "state": "connecting" }));
         }
-        let mut req = url.into_client_request()?;
-        req.headers_mut().insert("x-goog-api-key", key.parse().context("the Gemini key contains invalid characters")?);
-        let (ws, _) = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(req)).await.context("Gemini Live did not answer")?.context("connecting to Gemini Live")?;
-        let again = converse(core, ws, &mut preroll, &mut resume, phone).await?;
-        if !again || cancelled(core, phone).is_none_or(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
-            return Ok(());
-        }
+        let r = async {
+            let mut req = url.into_client_request()?;
+            req.headers_mut().insert("x-goog-api-key", key.parse().context("the Gemini key contains invalid characters")?);
+            let (ws, _) = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(req)).await.context("Gemini Live did not answer")?.context("connecting to Gemini Live")?;
+            converse(core, ws, &mut preroll, &mut resume, phone).await
+        }.await;
+        let over = cancelled(core, phone).is_none_or(|c| c.load(std::sync::atomic::Ordering::Relaxed));
         // A server that keeps closing new connections must not cause an endless loop.
         quick = if began.elapsed() < Duration::from_secs(10) { quick + 1 } else { 0 };
-        if quick > 3 {
-            bail!("Gemini Live keeps closing the connection");
+        match r {
+            Ok(again) if !again || over => return Ok(()),
+            Ok(_) if quick > 3 => bail!("Gemini Live keeps closing the connection"),
+            Ok(_) => {}
+            // In a phone call the other side is still there, so the voice comes back.
+            Err(_) if phone.is_some() && !over && quick <= 8 => {
+                resume = None;
+                tokio::time::sleep(Duration::from_secs(quick.min(5))).await;
+            }
+            Err(_) if phone.is_some() && over => return Ok(()),
+            Err(e) => return Err(e),
         }
     }
 }
@@ -201,8 +218,8 @@ where S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {
     let cancel = cancelled(core, phone).unwrap_or_default();
     // The app's own display follows only the conversation at the computer.
     let show = |v: Value| if phone.is_none() { core.emit("live", v) };
-    // A silent owner keeps the line longer than a silent stranger.
-    let idle = if phone.is_some_and(|c| c.owner) { Duration::from_secs(600) } else { IDLE };
+    // The user's own calls end only when they hang up; a silent stranger must not block the line.
+    let patient = phone.is_some_and(|c| c.owner);
     let (mut closing, mut left) = (None::<Instant>, None::<Instant>);
     let (mut tx, mut rx) = ws.split();
     tx.send(Message::text(setup(core, preroll.len(), resume, phone).to_string())).await?;
@@ -234,7 +251,7 @@ where S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {
                     save(core, &mut heard, &mut said, worked, phone);
                     return Ok(false);
                 }
-                if active.elapsed() > idle && pending == 0 && Instant::now() > player.until {
+                if !patient && active.elapsed() > IDLE && pending == 0 && Instant::now() > player.until {
                     let _ = tx.close().await;
                     save(core, &mut heard, &mut said, worked, phone);
                     if phone.is_none() {
@@ -284,7 +301,7 @@ where S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {
                     for c in std::mem::take(preroll).chunks(3200) {
                         tx.send(audio(c)).await?;
                     }
-                    if phone.is_some() && resume.is_none() {
+                    if phone.is_some_and(|c| c.transcript.lock().unwrap().is_empty()) && resume.is_none() {
                         tx.send(Message::text(json!({ "realtimeInput": { "text": "[The phone line is open. Greet the other person now.]" } }).to_string())).await?;
                     }
                     show(json!({ "state": "listening" }));
