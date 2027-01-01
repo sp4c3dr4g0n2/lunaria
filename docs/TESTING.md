@@ -18,7 +18,7 @@ State of 1 January 2027, version 0.1.0. Everything was tried on Kubuntu 26.10 (K
 | Gemini 3.8 Live, text | Conversation with tools: saved an appointment, listed tasks, answered in Italian |
 | Gemini 3.8 Live, voice | A recorded sentence played into a virtual microphone; it was understood, written down and answered aloud |
 | NVIDIA NIM | Discovery, tool calls, and a complete business plan in eight steps |
-| Ollama | Discovery, tool calls and answers with local models |
+| Ollama | Discovery, tool calls, and a business plan with `mimo-v2.6` up to website and financial model (six of eight steps when this was written) |
 | Telegram | The bot logs in and receives. Writing with a person was **not** tried |
 | The app inside Telegram | Through a real Cloudflare tunnel with a signed identity: owner accepted, others refused, live updates arrive, tunnel closes. It was **not** opened on a real phone |
 | ArtCraft suite, Blood, Baku, cloudflared | All 24 installed from their releases, checksums compared. The assistant made, saved and checked a spreadsheet in GridCraft. The other apps were installed but not operated |
@@ -34,7 +34,7 @@ State of 1 January 2027, version 0.1.0. Everything was tried on Kubuntu 26.10 (K
 - Discord, WhatsApp and calls through Linphone with real accounts; Anthropic, OpenRouter, OpenAI, Brave Search and SearXNG.
 - Mouse and keyboard control on a real desktop.
 - The Windows version in the hands of a person: only its build and unit tests ran. macOS was never built.
-- A complete business plan with a local model.
+- The last steps of a business plan (marketing, roadmap) with a local model.
 - Long use over days, and many users' different systems.
 
 ## Repeat the tests that need something real
