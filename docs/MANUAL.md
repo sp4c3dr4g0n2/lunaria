@@ -1,0 +1,63 @@
+# User manual
+
+## First start
+Give a name, turn on a model provider, press **Test**, and choose how independent Velatura may be. With Ollama nothing
+leaves your computer. **Find keys on this computer** looks for API keys that other programs saved in their settings; you choose
+which ones to use, and they are copied to the system keyring. With small local models, choose a model you know rather than "Automatic".
+
+| Level | What happens without asking |
+|---|---|
+| Ask first | Only reading |
+| Balanced | Reading, and changes that can be undone |
+| Independent | Also programs and desktop control, unless the task has read outside content |
+
+Set exceptions for single tools in **Tools, Permissions**.
+
+## Sections
+- **Assistant**: type, paste or drop images, or talk. A message sent during work is handled next. The square button stops
+  the work. "Steps" shows every action with its input and result.
+- **Workspace**: what is running, what is due, and the full history. An interrupted task has a **Continue** button.
+- **Communications**: all channels in one list. *Summarise and draft* prepares a reply; you send it.
+- **Calendar, Tasks**: double-click a day for a new event. Tasks include promises found in messages.
+- **Files**: the workspace and folders you share. *Index* makes them searchable. Deleted files go to Velatura's trash.
+- **Business**: *Random generate business* researches an idea and prepares plan, brand, website, financial model, roadmap
+  and tasks. "Verified quote" means the quoted sentence was found on the page that was opened; it does not prove the
+  page is right. Everything else is an estimate.
+- **Dashboards**: describe a change, or add, drag and resize widgets. Each chart can be shown as a table. Estimates are dashed.
+- **Black Box**: off until you turn it on. Keeps the last segments in memory. *Clip* turns the last seconds into text,
+  decisions and tasks. The sound is never saved.
+- **Memory**: what it remembers. Delete anything you do not want kept.
+- **Automations**: times, events, and random moments. Four examples are included and switched off, among them a daily briefing.
+- **Tools**: permissions, apps (the ArtCraft suite, Blood, Baku), MCP servers, plugins and skills.
+- **Settings**: models, safety, channels, voice, and the activity log.
+
+## Connect channels (Settings, Channels)
+- **Gmail**: turn on 2-step verification, create an app password, and use it here. Other mail needs its IMAP and SMTP servers.
+- **Telegram**: create a bot with @BotFather and paste its token. Then open the pairing link and press Start: from now on that
+  account gives orders by text, voice and photo, and gets notifications and approval buttons. Messages from anyone else only
+  arrive under Communications. Send `/app` for the whole interface on your phone and `/stop` to stop the current work.
+- **Discord**: create a bot, allow *Message Content Intent*, invite it, and give the channel IDs.
+- **WhatsApp**: needs a Meta developer app with the WhatsApp Cloud API. To receive messages, Meta must reach the local port
+  through a tunnel you set up, with `/webhook` at the end of the address. Restart Velatura after turning it on.
+- **Calls**: with `linphone-cli` installed and an account set in Linphone, you can call, answer and hang up.
+
+## Voice
+Add a Google Gemini key in **Settings, Voice**, then press the microphone beside the message box. For the wake phrase, turn
+on Black Box, download the speech model there and switch on *Wake phrase*. When it is heard, the chosen number of seconds
+before it goes to Google with your request. Without a Gemini key your spoken sentence is written into the conversation.
+
+## Which model does what
+**Settings, Models** has one model for conversation and calls and another for business work. Gemini Live models answer written
+messages too. Choosing "Any local model" keeps that kind of work on this computer.
+
+## Let it improve itself
+Set **Settings, Advanced, Source folder** to a copy of the source code, then ask for a change. It edits a separate copy,
+runs the tests and merges only if they pass. "Undo the last change to yourself" rolls it back. With the
+per-user installation it then builds the new version, which starts at the next restart; if that fails to start, the previous
+one comes back. The automation *Self-improvement* does this at random moments once you switch it on.
+
+## If something goes wrong
+- *No model that can use tools*: check the address or key in Settings, Models, and press Refresh.
+- *Slow first answer*: a large local model must load first. The timer beside "Working" shows it is still going.
+- *Plugins and commands ask every time*: install `bubblewrap`.
+- *Web search refused*: DuckDuckGo limits frequent searches. Use a Brave key or your own SearXNG.

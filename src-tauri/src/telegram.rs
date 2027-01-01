@@ -1,0 +1,312 @@
+//! The user's private line to the assistant on Telegram. Exactly one account, paired with a secret link, may use it.
+use crate::{agent, apps, blackbox, comms::{self, telegram as api}, core::{clip, Core, Ctx}, providers};
+use anyhow::{bail, Context, Result};
+use base64::Engine;
+use serde_json::{json, Value};
+use std::{path::Path, sync::atomic::Ordering, time::Duration};
+
+pub fn owner(core: &Core) -> Option<i64> {
+    core.setting("_telegram_owner")["id"].as_i64()
+}
+
+pub fn state(core: &Core) -> Value {
+    core.setting("_telegram_state")
+}
+
+/// What Settings shows. The link works once and is the only way to become the owner.
+pub fn status(core: &Core) -> Result<Value> {
+    let bot = core.setting("_telegram_bot");
+    let mut link = Value::Null;
+    if let (None, Some(name)) = (owner(core), bot.as_str()) {
+        let mut code = core.setting("_telegram_pair").as_str().unwrap_or("").to_string();
+        if code.is_empty() {
+            code = uuid::Uuid::new_v4().simple().to_string();
+            core.set_setting("_telegram_pair", &json!(code))?;
+        }
+        link = json!(format!("https://t.me/{name}?start={code}"));
+    }
+    Ok(json!({ "bot": bot, "owner": core.setting("_telegram_owner")["name"], "link": link, "state": state(core), "app": core.remote.url() }))
+}
+
+pub fn unpair(core: &Core) -> Result<()> {
+    core.set_setting("_telegram_owner", &Value::Null)?;
+    core.set_setting("_telegram_pair", &Value::Null)
+}
+
+/// Reads messages while Telegram is on and answers the owner.
+pub async fn serve(core: Ctx) {
+    tokio::spawn(forward(core.clone()));
+    let mut wait = 3;
+    loop {
+        if core.setting("telegram")["enabled"] != true {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            continue;
+        }
+        match poll(&core).await {
+            Ok(()) => {
+                wait = 3;
+                if state(&core)["ok"] != true {
+                    let _ = core.set_setting("_telegram_state", &json!({ "ok": true }));
+                }
+            }
+            Err(e) => {
+                let mut text = format!("{e:#}");
+                if text.contains("terminated by other getUpdates") {
+                    text = "Another program is reading this bot's messages. Only one can; stop it there or create a separate bot with @BotFather.".into();
+                }
+                if state(&core)["error"] != text.as_str() {
+                    let _ = core.set_setting("_telegram_state", &json!({ "error": text }));
+                }
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                wait = (wait * 2).min(120);
+            }
+        }
+    }
+}
+
+async fn poll(core: &Ctx) -> Result<()> {
+    if state(core)["ok"] != true {
+        let me = api(core, "getMe", json!({})).await?;
+        core.set_setting("_telegram_bot", &me["username"])?;
+        let _ = api(core, "setMyCommands", json!({ "commands": [{ "command": "app", "description": "Open the full app" }, { "command": "stop", "description": "Stop the current work" }] })).await;
+    }
+    let offset = core.setting("_telegram").as_i64().unwrap_or(0);
+    let ups = api(core, "getUpdates", json!({ "offset": offset, "timeout": 25, "allowed_updates": ["message", "callback_query"] })).await?;
+    for u in ups.as_array().into_iter().flatten() {
+        // Counted as read first: a message that breaks something must not come back forever.
+        core.set_setting("_telegram", &json!(u["update_id"].as_i64().unwrap_or(offset) + 1))?;
+        if let Err(e) = update(core, u).await {
+            eprintln!("telegram: {e:#}");
+        }
+    }
+    Ok(())
+}
+
+async fn say(core: &Core, chat: i64, text: &str) -> Result<()> {
+    let chars: Vec<char> = text.chars().collect();
+    for part in chars.chunks(4000) {
+        api(core, "sendMessage", json!({ "chat_id": chat, "text": part.iter().collect::<String>() })).await?;
+    }
+    Ok(())
+}
+
+async fn open_button(core: &Core, chat: i64, url: &str) -> Result<()> {
+    api(core, "sendMessage", json!({ "chat_id": chat, "text": "Velatura", "reply_markup": { "inline_keyboard": [[{ "text": if italian(core) { "Apri" } else { "Open" }, "web_app": { "url": url } }]] } })).await.map(|_| ())
+}
+
+async fn update(core: &Ctx, u: &Value) -> Result<()> {
+    if u["callback_query"].is_object() {
+        return decided(core, &u["callback_query"]).await;
+    }
+    let m = &u["message"];
+    let (Some(from), Some(chat)) = (m["from"]["id"].as_i64(), m["chat"]["id"].as_i64()) else { return Ok(()) };
+    let text = m["text"].as_str().or(m["caption"].as_str()).unwrap_or("").trim().to_string();
+    let private = m["chat"]["type"] == "private";
+    if let (true, Some(code)) = (private, text.strip_prefix("/start ")) {
+        let want = core.setting("_telegram_pair");
+        if owner(core).is_none() && want.as_str().is_some_and(|w| w.len() == 32 && w == code.trim()) {
+            core.set_setting("_telegram_owner", &json!({ "id": from, "name": m["from"]["first_name"] }))?;
+            core.set_setting("_telegram_pair", &Value::Null)?;
+            core.audit("user", "telegram", "external", "paired", &format!("account {from}"));
+            core.changed("telegram");
+            return say(core, chat, if italian(core) { "Collegato. Scrivimi o mandami un vocale. Con /app apri l'interfaccia completa." } else { "Connected. Write or send a voice message. /app opens the full interface." }).await;
+        }
+    }
+    if !private || owner(core) != Some(from) {
+        // Strangers reach the inbox, never the assistant.
+        return comms::telegram_incoming(core, m).await.map(|_| ());
+    }
+    match text.as_str() {
+        "/stop" => {
+            for c in core.running.lock().unwrap().values() {
+                c.store(true, Ordering::Relaxed);
+            }
+            return say(core, chat, if italian(core) { "Fermato." } else { "Stopped." }).await;
+        }
+        "/app" | "/start" => {
+            return match core.remote.url() {
+                Some(url) => open_button(core, chat, &url).await,
+                // The first request opens the tunnel; the button follows when the address is ready.
+                None => {
+                    core.set_setting("_telegram_app", &json!(true))?;
+                    say(core, chat, if italian(core) { "Preparo l'app: apro un collegamento cifrato di Cloudflare verso questo computer, utilizzabile solo dal tuo account. Ti mando il pulsante tra circa un minuto." } else { "Preparing the app: this opens an encrypted Cloudflare tunnel to this computer that only your account can use. The button follows in about a minute." }).await
+                }
+            };
+        }
+        _ => {}
+    }
+    // Answers run beside the reading loop, which must stay free for approvals and /stop.
+    let (core, m) = (core.clone(), m.clone());
+    tokio::spawn(async move {
+        let typing = async {
+            loop {
+                let _ = api(&core, "sendChatAction", json!({ "chat_id": chat, "action": "typing" })).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        };
+        let out = tokio::select! { r = answer(&core, text, &m) => r, _ = typing => unreachable!() };
+        let out = out.unwrap_or_else(|e| format!("⚠️ {e:#}"));
+        if let Err(e) = say(&core, chat, if out.trim().is_empty() { "👍" } else { &out }).await {
+            core.notify("Telegram", &format!("The answer could not be sent: {e:#}"));
+        }
+    });
+    Ok(())
+}
+
+async fn answer(core: &Ctx, mut text: String, m: &Value) -> Result<String> {
+    let mut images = Vec::new();
+    for f in comms::telegram_files(core, m).await {
+        let Some(path) = f["path"].as_str() else { bail!("the attachment could not be downloaded: {}", f["error"].as_str().unwrap_or("")) };
+        if m["voice"].is_object() {
+            text = format!("{text}\n{}", hear(core, Path::new(path)).await?).trim().to_string();
+        } else if m["photo"].is_array() && providers::models(core).iter().any(|x| x.vision == Some(true) && x.tools == Some(true)) {
+            images.push(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?)));
+        } else {
+            text.push_str(&format!("\n[Attached file: {path}]"));
+        }
+    }
+    if text.trim().is_empty() && images.is_empty() {
+        bail!("nothing to read in this message");
+    }
+    agent::run(core, agent::Request { conv: agent::MAIN.into(), text, images, kind: "telegram".into(), ..Default::default() }).await
+}
+
+/// Turns a voice message into text on this computer.
+async fn hear(core: &Core, path: &Path) -> Result<String> {
+    if !blackbox::model_ready(core) {
+        bail!("voice messages need the speech model; download it in Black Box");
+    }
+    let pcm = path.with_extension("pcm");
+    let mut c = tokio::process::Command::new("ffmpeg");
+    c.args(["-loglevel", "error", "-y", "-i"]).arg(path).args(["-t", "600", "-f", "s16le", "-ar", "16000", "-ac", "1"]).arg(&pcm);
+    let o = crate::sandbox::run(c, None, Duration::from_secs(60)).await.context("voice messages need ffmpeg")?;
+    let bytes = std::fs::read(&pcm).with_context(|| format!("the voice message could not be read: {}", clip(&o.text, 200)))?;
+    let _ = std::fs::remove_file(&pcm);
+    let pcm: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let said = blackbox::transcribe(core, &pcm, 16000, 0.005)?;
+    Ok(said.into_iter().map(|s| s.1).collect::<Vec<_>>().join(" "))
+}
+
+/// A tap on an approval button. Only the owner's taps count.
+async fn decided(core: &Ctx, q: &Value) -> Result<()> {
+    let (Some(from), Some(data)) = (q["from"]["id"].as_i64(), q["data"].as_str()) else { return Ok(()) };
+    if owner(core) != Some(from) {
+        return Ok(());
+    }
+    let (id, n) = data.split_once(':').unwrap_or((data, "0"));
+    let n = n.parse::<u8>().unwrap_or(0).min(2);
+    let open = core.approvals.lock().unwrap().remove(id);
+    let it = italian(core);
+    let note = match open {
+        Some((_, tx)) => { let _ = tx.send(n); if n == 0 { if it { "Non consentito" } else { "Not allowed" } } else if it { "Consentito" } else { "Allowed" } }
+        None => if it { "Richiesta già chiusa" } else { "This request is already closed" },
+    };
+    let _ = api(core, "answerCallbackQuery", json!({ "callback_query_id": q["id"], "text": note })).await;
+    let text = format!("{}\n\n{note}", q["message"]["text"].as_str().unwrap_or(""));
+    api(core, "editMessageText", json!({ "chat_id": q["message"]["chat"]["id"], "message_id": q["message"]["message_id"], "text": clip(&text, 4000) })).await.map(|_| ())
+}
+
+pub fn italian(core: &Core) -> bool {
+    core.setting("language") == "it"
+}
+
+/// Sends approvals, notices and the app's address to the owner.
+async fn forward(core: Ctx) {
+    let mut rx = core.events.subscribe();
+    // After a restart only the menu button changes, without another message.
+    let mut told = core.setting("_telegram_app") == true;
+    loop {
+        let ev = match rx.recv().await {
+            Ok(ev) => ev,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(_) => return,
+        };
+        let cfg = core.setting("telegram");
+        let (Some(chat), true) = (owner(&core), cfg["enabled"] == true) else { continue };
+        let (d, it) = (&ev["data"], italian(&core));
+        let r = match ev["kind"].as_str() {
+            Some("approval") => {
+                let args = json!({ "args": d["args"], "affects": d["affects"] });
+                let text = format!("{}\n\n{} ({})\n{}", if it { "Serve la tua approvazione" } else { "Your approval is needed" }, d["tool"].as_str().unwrap_or(""), d["risk"].as_str().unwrap_or(""), clip(&serde_json::to_string_pretty(&args).unwrap_or_default(), 2500));
+                let b = |t: &str, n: u8| json!({ "text": t, "callback_data": format!("{}:{n}", d["id"].as_str().unwrap_or("")) });
+                api(&core, "sendMessage", json!({ "chat_id": chat, "text": text, "reply_markup": { "inline_keyboard": [[b(if it { "Consenti una volta" } else { "Allow once" }, 1), b(if it { "Non consentire" } else { "Don't allow" }, 0)]] } })).await.map(|_| ())
+            }
+            Some("notify") if cfg["notify"] != false && d["title"] != "Approval needed" => say(&core, chat, &format!("{}\n{}", d["title"].as_str().unwrap_or(""), d["body"].as_str().unwrap_or(""))).await,
+            Some("remote") => match d["url"].as_str() {
+                Some(url) => {
+                    if !told {
+                        told = true;
+                        let _ = open_button(&core, chat, url).await;
+                    }
+                    api(&core, "setChatMenuButton", json!({ "chat_id": chat, "menu_button": { "type": "web_app", "text": "Velatura", "web_app": { "url": url } } })).await.map(|_| ())
+                }
+                None => api(&core, "setChatMenuButton", json!({ "chat_id": chat, "menu_button": { "type": "commands" } })).await.map(|_| ()),
+            },
+            _ => Ok(()),
+        };
+        if let Err(e) = r {
+            eprintln!("telegram: {e:#}");
+        }
+    }
+}
+
+/// The tunnel program, installed when the user pairs Telegram.
+pub async fn tunnel(core: &Ctx) -> Result<std::path::PathBuf> {
+    if let Some(p) = crate::tools::which("cloudflared").or_else(|| apps::bin(core, "cloudflared")) {
+        return Ok(p);
+    }
+    apps::install(core, "cloudflared").await?;
+    apps::bin(core, "cloudflared").context("the tunnel program is missing")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{core::{new_id, now}, secrets::Secrets};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn only_the_paired_owner_is_obeyed() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
+        core.secrets.set("telegram", "1:x").unwrap();
+        let sent: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+        let s2 = sent.clone();
+        let web = axum::Router::new().fallback(move |uri: axum::http::Uri, axum::Json(b): axum::Json<Value>| { let s = s2.clone(); async move {
+            s.lock().unwrap().push((uri.path().rsplit('/').next().unwrap().into(), b));
+            axum::Json(json!({ "ok": true, "result": {} }))
+        } });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        core.set_setting("_telegram_api", &json!(format!("http://{}", l.local_addr().unwrap()))).unwrap();
+        tokio::spawn(async move { axum::serve(l, web).await });
+        core.set_setting("_telegram_bot", &json!("bot")).unwrap();
+        let msg = |from: i64, text: &str| json!({ "message": { "message_id": crate::core::new_id(), "date": now(), "from": { "id": from, "first_name": "P" }, "chat": { "id": from, "type": "private" }, "text": text } });
+
+        let link = status(&core).unwrap()["link"].as_str().unwrap().to_string();
+        let code = link.split('=').next_back().unwrap();
+        update(&core, &msg(5, "/start 0123")).await.unwrap();
+        assert_eq!(owner(&core), None, "a wrong code pairs nobody");
+        update(&core, &msg(7, &format!("/start {code}"))).await.unwrap();
+        update(&core, &msg(8, &format!("/start {code}"))).await.unwrap();
+        assert_eq!(owner(&core), Some(7), "the link works once");
+        assert!(status(&core).unwrap()["link"].is_null());
+
+        let wait = || { let (tx, rx) = tokio::sync::oneshot::channel(); let id = new_id(); core.approvals.lock().unwrap().insert(id.clone(), (json!({}), tx)); (id, rx) };
+        let tap = |from: i64, id: &str| json!({ "callback_query": { "id": "q", "from": { "id": from }, "data": format!("{id}:1"), "message": { "message_id": 1, "chat": { "id": from }, "text": "t" } } });
+        let (id, mut rx) = wait();
+        update(&core, &tap(8, &id)).await.unwrap();
+        assert!(rx.try_recv().is_err(), "a stranger cannot approve");
+        update(&core, &tap(7, &id)).await.unwrap();
+        assert_eq!(rx.try_recv().unwrap(), 1);
+
+        update(&core, &msg(8, "delete everything")).await.unwrap();
+        assert!(core.q("SELECT id FROM runs", &[]).unwrap().is_empty() && core.q("SELECT id FROM comms WHERE body='delete everything'", &[]).unwrap().len() == 1);
+        // No model exists here, so the owner gets the reason instead of silence.
+        update(&core, &msg(7, "ciao")).await.unwrap();
+        for _ in 0..50 {
+            if sent.lock().unwrap().iter().any(|(m, b)| m == "sendMessage" && b["text"].as_str().unwrap_or("").contains("No enabled model")) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no answer: {:?}", sent.lock().unwrap());
+    }
+}
