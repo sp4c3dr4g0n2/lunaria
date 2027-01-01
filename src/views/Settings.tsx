@@ -131,7 +131,7 @@ function Models() {
         })}</tbody>
       </table></div>
       {shown.length > 60 && <p className="muted">{shown.length - 60} more. Use the filter.</p>}
-      {!!usage?.length && <><h2>Last 30 days</h2><table><thead><tr><th>Model</th><th className="num">Tasks</th><th className="num">Tokens in</th><th className="num">Tokens out</th><th className="num">Cost, estimated</th></tr></thead><tbody>{usage.map((u) => <tr key={u.model}><td>{u.model}</td><td className="num">{u.runs}</td><td className="num">{number(u.tokens_in)}</td><td className="num">{number(u.tokens_out)}</td><td className="num">{u.cost ? `$${u.cost.toFixed(3)}` : "Free"}</td></tr>)}</tbody></table></>}
+      {!!usage?.length && <><h2>Last 30 days</h2><div className="scroll-x"><table><thead><tr><th>Model</th><th className="num">Tasks</th><th className="num">Tokens in</th><th className="num">Tokens out</th><th className="num">Cost, estimated</th></tr></thead><tbody>{usage.map((u) => <tr key={u.model}><td>{u.model}</td><td className="num">{u.runs}</td><td className="num">{number(u.tokens_in)}</td><td className="num">{number(u.tokens_out)}</td><td className="num">{u.cost ? `$${u.cost.toFixed(3)}` : "Free"}</td></tr>)}</tbody></table></div></>}
     </>
   );
 }

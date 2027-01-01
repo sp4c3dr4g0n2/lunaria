@@ -87,7 +87,19 @@ pub fn html_text(html: &str) -> (String, String) {
     (title, out.trim().to_string())
 }
 
+/// Models fall back to these when web_search is refused, which the engines forbid and answer with a captcha.
+fn results_page(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    let host = u.host_str().unwrap_or("").to_lowercase();
+    let engine = ["google", "bing", "duckduckgo", "mojeek", "startpage", "yandex", "ecosia", "qwant", "baidu"].iter().any(|e| host.split('.').any(|l| l == *e)) || host == "search.yahoo.com" || host == "search.brave.com";
+    let asks = |k: &str| u.query_pairs().any(|(q, _)| q == k);
+    engine && (asks("q") || asks("text") || asks("query") || asks("p") || asks("wd"))
+}
+
 pub async fn fetch(core: &Core, run: &str, url: &str) -> Result<(String, String)> {
+    if results_page(url) {
+        bail!("search engines do not allow programs to read their result pages. Use web_search, or open a page whose address you know");
+    }
     let r = get(url).await?;
     let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     if !(kind.is_empty() || kind.starts_with("text/") || kind.contains("json") || kind.contains("xml")) {
@@ -166,6 +178,16 @@ fn parse_duckduckgo(html: &str) -> Vec<(String, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_pages_are_not_read() {
+        for u in ["https://www.bing.com/search?q=a", "https://lite.duckduckgo.com/lite/?q=a", "https://www.google.it/search?q=a", "https://search.brave.com/search?q=a"] {
+            assert!(results_page(u), "{u}");
+        }
+        for u in ["https://ai.google.dev/gemini-api/docs", "https://duckduckgo.com/about", "https://shop.example/search?q=a"] {
+            assert!(!results_page(u), "{u}");
+        }
+    }
 
     #[test]
     fn private_addresses_are_refused() {
