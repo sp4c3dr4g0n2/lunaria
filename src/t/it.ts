@@ -656,6 +656,7 @@ const it: Record<string, string> = {
   "Memory for local models": "Memoria per i modelli locali",
   "Tokens of context in Ollama. More needs more graphics memory.": "Token di contesto in Ollama. Più contesto richiede più memoria grafica.",
   "Context for local models": "Contesto per i modelli locali",
+  "Source": "Fonte",
   "Source folder": "Cartella dei sorgenti",
   "Lets Velatura improve its own code. Changes are made in a separate copy, tested, committed with Git and can be rolled back.": "Permette a Velatura di migliorare il proprio codice. Le modifiche avvengono in una copia separata, vengono provate, salvate con Git e si possono annullare.",
   "/home/you/velatura": "/home/you/velatura",

@@ -10,6 +10,8 @@ What it does: conversation by text and voice, mail and chats, calendar, tasks, f
 automations, a Telegram assistant with the whole app on your phone, the ArtCraft creative suite, the
 [Blood](https://github.com/anomalyco/blood) language, and careful improvement of its own code.
 
+![The dashboard of a generated business plan, in the Italian interface](docs/screenshot.png)
+
 ## Install
 
 Download the package from the [releases page](https://github.com/sp4c3dr4g0n2/velatura/releases).
