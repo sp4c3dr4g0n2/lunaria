@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with: { merge-multiple: true }
-      - run: sha256sum *.deb *.exe > SHA256SUMS
+      - run: mv deb/*.deb nsis/*.exe . && sha256sum *.deb *.exe > SHA256SUMS
       - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Velatura ${GITHUB_REF_NAME#v}" --generate-notes *.deb *.exe SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
