@@ -22,11 +22,18 @@ pub fn show_time(ts: i64) -> String {
 }
 
 pub fn delete(core: &Core, table: &str, id: i64) -> Result<String> {
-    if !["memories", "tasks", "events", "automations", "dashboards", "contacts", "clips", "businesses", "milestones", "facts"].contains(&table) {
+    if !["memories", "tasks", "events", "automations", "dashboards", "contacts", "clips", "businesses", "milestones", "facts", "money"].contains(&table) {
         bail!("cannot delete from {table}");
+    }
+    if table == "businesses" && crate::business::busy(id) {
+        bail!("work on this business is still running; stop it first");
     }
     if core.exec(&format!("DELETE FROM {table} WHERE id=?"), &[&id])? == 0 {
         bail!("nothing with id {id}");
+    }
+    if table == "businesses" {
+        // SQLite gives the id to the next business, which must not inherit this conversation.
+        core.exec("DELETE FROM messages WHERE conv='business-'||?1 OR conv LIKE 'run:business-'||?1||'-%'", &[&id])?;
     }
     core.changed(table);
     Ok("Deleted.".into())

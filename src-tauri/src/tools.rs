@@ -82,6 +82,7 @@ pub const TOOLS: &[Tool] = &[
     t("fact_add", "business market research", Write, "Record a finding. It counts as verified only if source_url was read with web_fetch and contains the quote; otherwise it is stored as an estimate.", "business_id:int!; kind:str! market, competitor, supplier, price, risk, customer or other; claim:str!; source_url:str; quote:str Exact words from the page that support the claim"),
     t("milestone_save", "business roadmap", Write, "Add or update a milestone.", "id:int; business_id:int!; title:str!; due:str Date such as 2026-03-01; done:bool"),
     t("kpi_record", "business kpi", Write, "Record a KPI figure that the user, a file or a system gave you. Never make one up, also not to fill a chart.", "business_id:int!; name:str! For example Revenue; value:num Leave out to set only the target; day:str Date, today by default; unit:str; target:num; source:str! actual for real data from the user or a system, estimate for anything else; basis:str! Where the figure comes from: the user's words, a file, a link or a calculation"),
+    t("business_money", "business money payment", Write, "Record money of an automatic business. An expense is reserved before paying and refused when the business has not earned enough. Income counts after the user confirms it.", "business_id:int!; kind:str! income or expense; amount:num! In euros; what:str! Who pays or is paid, for what, and where the money arrives or leaves"),
     t("financial_model", "business finance forecast", Write, "Calculate a monthly projection with three scenarios, break-even and cash need, saved as CSV in the business folder. All results are estimates.", "business_id:int!; months:int; start_customers:num!; monthly_growth_pct:num!; churn_pct:num!; price:num! Monthly revenue per customer; unit_cost:num! Monthly cost per customer; fixed_costs:num! Per month; startup_cost:num!; currency:str; assumptions:str! Where each input comes from"),
     t("dashboard_save", "dashboard charts", Write, "Create a dashboard, or replace the widgets of one when id is given. Read it first when editing.", "id:int; name:str!; business_id:int; widgets:objs! See dashboard_schema"),
     t("dashboard_get", "dashboard charts", Read, "Get one dashboard, or list all without id.", "id:int"),
@@ -302,7 +303,13 @@ pub async fn exec(core: &Ctx, run: &mut Run, name: &str, args: &Value) -> Result
         "automation_save" => automations::save(core, &a),
         "automation_list" => show(&json!(core.q("SELECT id,name,trigger,prompt,enabled,next_run,last_run,last_status FROM automations", &[])?)),
         n if n.starts_with("comms_") || n.starts_with("call_") => comms::tool(core, n, &a).await,
-        "business_save" | "business_get" | "fact_add" | "milestone_save" | "kpi_record" | "financial_model" => business::tool(core, name, &a),
+        "business_save" if a["id"].is_null() && business::of_run(&run.conv).is_some() => {
+            // A model at work on one business that forgets the id means that one, not a new one.
+            let mut a = a.clone();
+            a["id"] = json!(business::of_run(&run.conv));
+            business::tool(core, name, &a)
+        }
+        "business_save" | "business_get" | "fact_add" | "milestone_save" | "kpi_record" | "business_money" | "financial_model" => business::tool(core, name, &a),
         "dashboard_save" => dashboards::save(core, &a),
         "dashboard_schema" => Ok(dashboards::HELP.into()),
         "dashboard_get" => dashboards::get(core, a["id"].as_i64()),

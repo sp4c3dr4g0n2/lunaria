@@ -131,6 +131,7 @@ pub fn tick(core: &Ctx) -> Result<()> {
             start(core, &a, None);
         }
     }
+    crate::business::tick(core)?;
     for e in core.q("SELECT id,title,starts,location FROM events WHERE reminded=0 AND starts-remind_min*60<=?1 AND ends>?1", &[&t])? {
         core.exec("UPDATE events SET reminded=1 WHERE id=?", &[&e["id"].as_i64()])?;
         core.notify(e["title"].as_str().unwrap_or("Event"), &format!("{} {}", work::show_time(e["starts"].as_i64().unwrap_or(0)), e["location"].as_str().unwrap_or("")));

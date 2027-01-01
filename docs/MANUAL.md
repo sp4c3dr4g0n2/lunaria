@@ -24,6 +24,12 @@ Set exceptions for single tools in **Tools, Permissions**.
 - **Business**: *Random generate business* researches an idea and prepares plan, brand, website, financial model, roadmap
   and tasks. "Verified quote" means the quoted sentence was found on the page that was opened; it does not prove the
   page is right. Everything else is an estimate.
+  Each business has its own conversation on its page; nothing of it appears in the Assistant. *Next step* finishes the plan,
+  then does one useful thing at a time. *Fully automatic* does that without pause while the computer is on: it prepares
+  everything, launches, sells and improves. It starts without money. Paid tools, and browser buttons that pay, work only with
+  money the business earned: Lunaria reports a payment, you confirm that it arrived, then it can be spent. Mouse control of the
+  screen is not checked this way, so do not leave a payment method signed in. What needs your identity or an account
+  becomes a task that starts with "You:". *Stop* also switches it off; errors only slow it down.
 - **Dashboards**: describe a change, or add, drag and resize widgets. Each chart can be shown as a table. Estimates are dashed.
 - **Black Box**: off until you turn it on. Keeps the last segments in memory. *Clip* turns the last seconds into text,
   decisions and tasks. The sound is never saved.

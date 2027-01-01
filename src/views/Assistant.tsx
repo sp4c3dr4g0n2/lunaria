@@ -129,7 +129,7 @@ export default function Assistant() {
 
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 
-function Working({ since, waiting }: { since: number; waiting: boolean }) {
+export function Working({ since, waiting }: { since: number; waiting: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   const s = Math.max(0, Math.floor(now / 1000 - since));

@@ -118,9 +118,12 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
             if !["interrupted", "failed", "cancelled"].contains(&r["status"].as_str().unwrap_or("")) {
                 bail!("only a stopped run can continue");
             }
-            if let Some(b) = r["conv"].as_str().and_then(business::of_run) {
+            if let Some((conv, b)) = r["conv"].as_str().and_then(|c| Some((c, business::of_run(c)?))) {
+                if conv == business::home(b) {
+                    return business::talk(core, b, "", Some(s("id").into())).map(|_| Value::Null);
+                }
+                business::work_on(core, b)?;
                 core.exec("UPDATE runs SET status='cancelled' WHERE id=?", &[&s("id")])?;
-                business::work_on(core, b);
                 return Ok(Value::Null);
             }
             let t = move |k: &str| r[k].as_str().unwrap_or("").to_string();
@@ -193,7 +196,12 @@ pub async fn dispatch(core: &Ctx, cmd: &str, a: Value) -> Result<Value> {
         "businesses" => Ok(json!(core.q("SELECT b.*, (SELECT COUNT(*) FROM facts f WHERE f.business_id=b.id AND status='verified') AS verified, (SELECT COUNT(*) FROM facts f WHERE f.business_id=b.id AND status='estimate') AS estimates,
             (SELECT COUNT(*) FROM tasks t WHERE t.business_id=b.id AND status!='done') AS open_tasks FROM businesses b ORDER BY b.id DESC", &[])?)),
         "business" => business::detail(core, id()?),
-        "business_generate" => text(business::generate(core, s("hint"))),
+        "business_generate" => text(business::generate(core, s("hint"), a["auto"] == true)),
+        "business_money" => business::record(core, id()?, s("kind"), a["amount"].as_f64().unwrap_or(0.0), s("what"), true).map(|_| Value::Null),
+        "business_money_confirm" => business::confirm(core, id()?).map(|_| Value::Null),
+        "business_next" => business::work_on(core, id()?).map(|_| Value::Null),
+        "business_talk" => business::talk(core, id()?, s("text"), None).map(|_| Value::Null),
+        "business_auto" => business::auto(core, id()?, a["on"] == true).map(|_| Value::Null),
         "business_save" | "milestone_save" | "kpi_record" | "financial_model" => text(business::tool(core, cmd, &a)),
 
         // ---- dashboards

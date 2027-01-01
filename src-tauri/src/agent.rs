@@ -1,5 +1,6 @@
 //! The agent runtime. Every message and tool result is stored as it happens, so any run can resume from its last step.
 use crate::{
+    business,
     core::{clip, new_id, now, Core, Ctx},
     policy::{self, Decision, Risk},
     providers::{self, Model, Msg, ProviderError, Reply, ToolCall, ToolSpec},
@@ -53,7 +54,7 @@ pub struct Request {
 /// Runs to completion and returns the final answer. Errors are also recorded on the run.
 pub async fn run(core: &Ctx, req: Request) -> Result<String> {
     let _turn = if req.conv == MAIN { Some(core.conversation.lock().await) } else { None };
-    let mut run = Run { id: req.resume.clone().unwrap_or_else(new_id), conv: req.conv.clone(), cancel: Default::default(), tainted: false, active: HashSet::new(), images: vec![], show: vec![], granted: HashSet::new(), only: req.tools };
+    let mut run = Run { id: req.resume.clone().unwrap_or_else(new_id), conv: req.conv.clone(), cancel: Default::default(), tainted: false, active: if req.kind == "business" { business::TOOLS.iter().map(|t| t.to_string()).collect() } else { HashSet::new() }, images: vec![], show: vec![], granted: HashSet::new(), only: req.tools };
     if req.resume.is_some() {
         core.exec("UPDATE runs SET status='running', error=NULL, ended=NULL WHERE id=?", &[&run.id])?;
     } else {
@@ -90,19 +91,30 @@ pub fn spawn_background(core: &Ctx, title: &str, text: String, kind: &str) -> St
 }
 
 pub fn report(core: &Core, conv: &str, title: &str, r: Result<String>) {
+    // Whoever pressed Stop knows.
+    if matches!(&r, Err(e) if format!("{e:#}").contains("stopped by the user")) {
+        return;
+    }
     let (body, tainted) = match r {
-        Ok(t) => (t, core.one("SELECT tainted FROM runs WHERE conv=? ORDER BY started DESC", &[&conv]).ok().flatten().is_some_and(|v| v["tainted"] == 1)),
+        Ok(t) => (t, core.one("SELECT tainted FROM runs WHERE conv=?1 OR conv LIKE 'run:'||?1||'-%' ORDER BY started DESC", &[&conv]).ok().flatten().is_some_and(|v| v["tainted"] == 1)),
         Err(e) => (format!("This task did not finish: {e:#}"), false),
     };
-    core.notify(title, &body);
-    // Kept in the main conversation; content that came from outside keeps its untrusted mark for later turns.
+    // An automatic business step has no title: several a day would be noise.
+    if !title.is_empty() {
+        core.notify(title, &body);
+    }
+    let (to, text) = match business::of_run(conv) {
+        Some(id) => (business::home(id), body),
+        None => (MAIN.into(), format!("**{title}**\n\n{body}")),
+    };
+    // Work on a business stays in its own conversation, everything else in the main one. Content that came from outside keeps its untrusted mark for later turns.
     let context = if tainted { tools::untrusted("background report", "The report above was built from outside content.") } else { String::new() };
-    let _ = core.exec("INSERT INTO messages(conv,role,content,context,created) VALUES('main','assistant',?,?,?)", &[&format!("**{title}**\n\n{body}"), &context, &now()]);
+    let _ = core.exec("INSERT INTO messages(conv,role,content,context,created) VALUES(?,'assistant',?,?,?)", &[&to, &text, &context, &now()]);
     core.changed("messages");
 }
 
 async fn drive(core: &Ctx, run: &mut Run, req: &Request) -> Result<String> {
-    let system = system_prompt(core);
+    let system = system_prompt(core) + &business::about(core, &run.conv);
     let max_steps = if req.steps > 0 { req.steps } else { core.setting("max_steps").as_u64().unwrap_or(40).clamp(1, 200) };
     let mut recent: Vec<String> = Vec::new();
     let mut failed: Vec<(String, bool)> = Vec::new();
@@ -206,6 +218,12 @@ async fn guarded(core: &Ctx, run: &mut Run, c: &ToolCall) -> Result<String> {
         if let Some(why) = policy::hard_block(c.args["command"].as_str().unwrap_or("")) {
             core.audit("agent", &c.name, risk.name(), "blocked", why);
             bail!("blocked: {why}");
+        }
+    }
+    if business::automatic(core, &run.conv) && (risk == Risk::Financial || business::buys(&c.name, &c.args)) {
+        if let Err(e) = business::spend(core, &run.conv) {
+            core.audit("agent", &c.name, risk.name(), "blocked", "no earned money reserved");
+            return Err(e);
         }
     }
     let mode = core.setting("autonomy");

@@ -55,6 +55,12 @@ impl Core {
         let conn = Connection::open(data.join("velatura.db"))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")?;
         conn.execute_batch(include_str!("schema.sql"))?;
+        // Columns added later; the statements above do not touch a table that exists.
+        for c in ["auto", "auto_next", "auto_fails"] {
+            if conn.query_row("SELECT 1 FROM pragma_table_info('businesses') WHERE name=?", [c], |_| Ok(())).is_err() {
+                conn.execute_batch(&format!("ALTER TABLE businesses ADD COLUMN {c} INTEGER NOT NULL DEFAULT 0"))?;
+            }
+        }
         let core = Arc::new(Core {
             db: Mutex::new(conn),
             http: reqwest::Client::builder()

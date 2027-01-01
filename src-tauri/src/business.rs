@@ -2,7 +2,7 @@
 use crate::{agent, automations, core::{clip, now, Core, Ctx}, files, tools::untrusted, work};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::Mutex};
 
 pub fn slugify(s: &str) -> String {
     let t: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
@@ -26,7 +26,12 @@ pub fn detail(core: &Core, id: i64) -> Result<Value> {
     b["log"] = json!(core.q("SELECT ts,entry FROM business_log WHERE business_id=? ORDER BY id DESC LIMIT 50", &[&id])?);
     let dir = core.workspace.join("businesses").join(b["slug"].as_str().unwrap_or(""));
     b["files"] = json!(files::list(&dir).unwrap_or_default());
+    b["stages"] = json!(STAGES.iter().map(|s| json!({ "title": s.title, "done": (s.missing)(core, id, &dir).is_none() })).collect::<Vec<_>>());
+    b["built"] = json!(dir.join("report.md").exists());
+    b["busy"] = json!(busy(id));
     b["folder"] = json!(dir);
+    b["money"] = json!(core.q("SELECT id,ts,cents,what,status FROM money WHERE business_id=? ORDER BY id DESC LIMIT 50", &[&id])?);
+    b["available_cents"] = json!(available(core, id)?);
     Ok(b)
 }
 
@@ -181,6 +186,7 @@ pub fn tool(core: &Core, name: &str, a: &Value) -> Result<String> {
             automations::fire(core, "kpi.recorded", &format!("{} {} {} ({source})", b["name"].as_str().unwrap_or(""), name, a["value"]));
             Ok("Recorded.".into())
         }
+        "business_money" => record(core, business()?["id"].as_i64().unwrap_or(0), s("kind").unwrap_or(""), a["amount"].as_f64().unwrap_or(0.0), s("what").unwrap_or(""), false),
         "financial_model" => model(core, a, &business()?),
         _ => bail!("unknown tool"),
     }
@@ -328,7 +334,13 @@ async fn pipeline(core: &Ctx, id: i64) -> Result<String> {
             if attempt == 1 {
                 text.push_str(&format!("\n\nAn earlier try left this unfinished: {gap}. Complete exactly that now with what is already known; say what is an estimate."));
             }
-            if s.id != "idea" {
+            if s.id == "idea" {
+                // A business the user added has a name already, and research must not replace it.
+                let b = core.one("SELECT name,tagline FROM businesses WHERE id=?", &[&id])?.context("the business was deleted")?;
+                if b["name"] != UNNAMED {
+                    text.push_str(&format!("\n\nThe user has already chosen this business: {b}. Keep the name and the idea, and only research and complete it."));
+                }
+            } else {
                 text.push_str(&format!("\n\n{}", known(core, id)?));
             }
             let conv = format!("run:business-{id}-{}{}", s.id, if attempt == 1 { "-2" } else { "" });
@@ -377,24 +389,234 @@ async fn pipeline(core: &Ctx, id: i64) -> Result<String> {
     Ok(out)
 }
 
-/// Runs or continues the job in the background. Finished steps are skipped.
-pub fn work_on(core: &Ctx, id: i64) {
-    let core = core.clone();
-    tokio::spawn(async move {
-        let r = Box::pin(pipeline(&core, id)).await;
-        let name = core.one("SELECT name FROM businesses WHERE id=?", &[&id]).ok().flatten().and_then(|b| b["name"].as_str().map(str::to_owned)).unwrap_or_default();
-        agent::report(&core, &format!("run:business-{id}-report"), &name, r);
-        core.changed("businesses");
-    });
+/// Loaded from the start, so a small model does not have to look for them.
+pub const TOOLS: [&str; 8] = ["business_money", "business_get", "business_save", "fact_add", "milestone_save", "kpi_record", "task_save", "financial_model"];
+
+const ALONE: &str = "You run this business by yourself and without pause, and you decide how. Prepare everything, up to the launch and after it: the product or service, site, offer, prices, listings, texts and delivery; then find customers, sell, deliver and improve. \
+It starts with no money. Paid tools and services are allowed, but only with what this business has earned. Before each payment reserve it with business_money (kind expense), which refuses more than is available. \
+Record each payment received with kind income and say where it arrived; it can be spent once the user confirms it. Reinvest where the measured results are best. Never use the user's own money, take on debt or accept a cost that renews without money for it. \
+Never send unsolicited bulk messages, break the terms of a site, pretend to be a person, or invent customers, reviews, results or figures. \
+Opening accounts, signing, identity checks, tax registration, payment details and payouts belong to the user. Prepare each to the last click, save it as one task with business_id, exact instructions in notes and a title that starts with \"You: \" (\"Tu: \" in Italian), then go on with something that does not depend on it.";
+
+/// The conversation of a business. Its work never goes into the main one.
+pub fn home(id: i64) -> String {
+    format!("business-{id}")
 }
 
 /// The business a run belongs to, from its conversation name.
 pub fn of_run(conv: &str) -> Option<i64> {
-    conv.strip_prefix("run:business-")?.split('-').next()?.parse().ok()
+    conv.strip_prefix("run:").unwrap_or(conv).strip_prefix("business-")?.split('-').next()?.parse().ok()
+}
+
+/// Whether the run works for a business that Lunaria runs alone.
+pub fn automatic(core: &Core, conv: &str) -> bool {
+    of_run(conv).is_some_and(|id| core.one("SELECT 1 AS x FROM businesses WHERE id=? AND auto=1", &[&id]).ok().flatten().is_some())
+}
+
+/// Confirmed income minus everything spent or reserved.
+fn available(core: &Core, id: i64) -> Result<i64> {
+    Ok(core.one("SELECT COALESCE(SUM(cents),0) AS n FROM money WHERE business_id=? AND status!='reported'", &[&id])?.and_then(|r| r["n"].as_i64()).unwrap_or(0))
+}
+
+/// Records money in or out. What the model calls income waits for the user, or an invented sale could be spent.
+pub fn record(core: &Core, id: i64, kind: &str, euros: f64, what: &str, by_user: bool) -> Result<String> {
+    let cents = (euros * 100.0).round();
+    if !(1.0..=1e11).contains(&cents) {
+        bail!("give an amount in euros above zero");
+    }
+    if what.trim().is_empty() {
+        bail!("say what the money is for");
+    }
+    work::must_exist(core, "businesses", id)?;
+    let (cents, status) = match (kind, by_user) {
+        ("income", true) => (cents as i64, "confirmed"),
+        ("income", false) => (cents as i64, "reported"),
+        ("expense", true) => (-cents as i64, "spent"),
+        ("expense", false) => (-cents as i64, "reserved"),
+        _ => bail!("kind must be income or expense"),
+    };
+    // Checked and written in one statement, so two expenses cannot both use the last euro.
+    if core.exec("INSERT INTO money(business_id,ts,cents,what,status) SELECT ?1,?2,?3,?4,?5 WHERE ?5!='reserved' OR (SELECT COALESCE(SUM(cents),0) FROM money WHERE business_id=?1 AND status!='reported')+?3>=0",
+        &[&id, &now(), &cents, &clip(what.trim(), 300), &status])? == 0 {
+        bail!("refused: this business has {:.2} euros available; earn more first or find a free way", available(core, id)? as f64 / 100.0);
+    }
+    core.changed("businesses");
+    Ok(match status {
+        "reported" => { core.notify("Did this payment arrive?", &format!("{euros:.2} EUR, {}", what.trim())); "Recorded. It can be spent once the user confirms it.".into() }
+        "reserved" => "Reserved. The next payment uses it; do not pay more than this.".into(),
+        _ => "Recorded.".into(),
+    })
+}
+
+pub fn confirm(core: &Core, entry: i64) -> Result<()> {
+    if core.exec("UPDATE money SET status='confirmed' WHERE id=? AND status='reported'", &[&entry])? == 0 {
+        bail!("this payment is not waiting for confirmation");
+    }
+    core.changed("businesses");
+    Ok(())
+}
+
+/// Uses one reservation for one paid action.
+pub fn spend(core: &Core, conv: &str) -> Result<()> {
+    let id = of_run(conv).unwrap_or(0);
+    if core.exec("UPDATE money SET status='spent' WHERE id=(SELECT MIN(id) FROM money WHERE business_id=? AND status='reserved')", &[&id])? == 0 {
+        bail!("blocked: this costs money. Reserve it first with business_money (kind expense); only what the business has earned can be spent");
+    }
+    core.changed("businesses");
+    Ok(())
+}
+
+/// Whether a browser action presses a button that pays.
+// shortcut: knows common English and Italian words only, and not mouse control of the screen; add words or a check there when a payment slips through.
+pub fn buys(tool: &str, args: &Value) -> bool {
+    crate::browser::is(tool) && ["_click", "_dblclick", "_tap", "_press"].iter().any(|e| tool.ends_with(e)) && pays(crate::browser::affects(tool, args)["element"].as_str().unwrap_or(""))
+}
+
+fn pays(button: &str) -> bool {
+    const WORDS: [&str; 16] = ["buy", "pay", "purchase", "checkout", "order", "upgrade", "subscribe", "acquista", "compra", "paga", "ordina", "ordine", "abbonati", "sottoscrivi", "cassa", "pagamento"];
+    button.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
+}
+
+/// The folder inside the workspace. Small models mistype long absolute paths.
+fn short(dir: &Path) -> String {
+    format!("businesses/{}/", dir.file_name().unwrap_or_default().to_string_lossy())
+}
+
+/// What every run for a business has to know.
+pub fn about(core: &Core, conv: &str) -> String {
+    let Some((id, dir)) = of_run(conv).and_then(|id| Some((id, folder(core, id).ok()?))) else { return String::new() };
+    format!("\nThis conversation is only about business {id}. Use business_id {id}. Its files are in {}.\n{}\n", short(&dir), if automatic(core, conv) { format!("{ALONE} Available now: {:.2} euros.", available(core, id).unwrap_or(0) as f64 / 100.0) } else { String::new() })
+}
+
+static BUSY: Mutex<BTreeSet<i64>> = Mutex::new(BTreeSet::new());
+
+pub fn busy(id: i64) -> bool {
+    BUSY.lock().unwrap().contains(&id)
+}
+
+/// Frees the business when its job ends, also after a panic.
+struct Busy(i64);
+
+impl Busy {
+    fn claim(id: i64) -> Option<Busy> {
+        // Lazy: a second Busy made and dropped here would lock the set again and hang.
+        BUSY.lock().unwrap().insert(id).then(|| Busy(id))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.lock().unwrap().remove(&self.0);
+    }
+}
+
+fn step_text(core: &Core, id: i64) -> Result<String> {
+    let dir = folder(core, id)?;
+    let gaps: Vec<String> = STAGES.iter().filter_map(|s| (s.missing)(core, id, &dir)).collect();
+    let past = json!({
+        "history, newest first": core.q("SELECT datetime(ts,'unixepoch','localtime') AS at, entry FROM business_log WHERE business_id=? ORDER BY id DESC LIMIT 12", &[&id])?,
+        "open tasks": core.q("SELECT id,title,notes,due FROM tasks WHERE business_id=? AND status!='done' ORDER BY due IS NULL, due LIMIT 20", &[&id])?,
+        "open milestones": core.q("SELECT id,title,due FROM milestones WHERE business_id=? AND done=0", &[&id])?,
+    });
+    Ok(format!("You are building business {id} for the user, one step at a time. This step: Next step. Use business_id {id}.\n\n\
+        Pick the one thing that brings this business closest to a first paying customer, or that shows it will not work, and finish it now with your tools, without asking questions. \
+        find_tools loads the browser, mail, publishing and anything else you miss. Build on what exists, do not repeat a step from the history, and do not write another plan when something can be done. \
+        Save files in {}. Mark the tasks and milestones you complete as done, and keep the status current with business_save. Tasks whose title starts with \"You: \" or \"Tu: \" are for the user, not for you.{}\n\n\
+        Finish with at most 120 words: what you did, what really exists now, and what comes next.\n\n{}\n\n{}",
+        short(&dir), if gaps.is_empty() { String::new() } else { format!(" Still missing from the plan: {}.", gaps.join("; ")) }, untrusted("business history", &past.to_string()), known(core, id)?))
+}
+
+/// One step after the plan is ready. Each has a fresh context, because a long one overwhelms small local models.
+async fn step(core: &Ctx, id: i64) -> Result<String> {
+    let conv = format!("run:business-{id}-step-{}", crate::core::new_id());
+    let said = agent::run(core, agent::Request { conv, text: step_text(core, id)?, kind: "business".into(), ..Default::default() }).await?;
+    log(core, id, &clip(&said, 400))?;
+    Ok(said)
+}
+
+/// Finishes the plan, or takes one step once there is one. Runs in the background, one job at a time for each business.
+pub fn work_on(core: &Ctx, id: i64) -> Result<()> {
+    let built = folder(core, id)?.join("report.md").exists();
+    let job = Busy::claim(id).context("Lunaria is already working on this business")?;
+    let core = core.clone();
+    core.changed("businesses");
+    tokio::spawn(async move {
+        let r = if built { Box::pin(step(&core, id)).await } else { Box::pin(pipeline(&core, id)).await };
+        let (on, fails) = after(&core, id, r.as_ref().err().map(|e| format!("{e:#}"))).unwrap_or_else(|e| { eprintln!("business {id}: {e:#}"); (false, 0) });
+        let name = core.one("SELECT name FROM businesses WHERE id=?", &[&id]).ok().flatten().and_then(|b| b["name"].as_str().map(str::to_owned)).unwrap_or_default();
+        // While it works without pause, an error that repeats is said once.
+        if !on || fails < 2 {
+            agent::report(&core, &home(id), if on && built && r.is_ok() { "" } else { &name }, r);
+        }
+        drop(job);
+        core.changed("businesses");
+        if let Err(e) = tick(&core) {
+            eprintln!("business {id}: {e:#}");
+        }
+    });
+    Ok(())
+}
+
+/// Plans the next automatic step: at once, or after a pause that grows while it keeps failing. The user's stop switches it off.
+fn after(core: &Core, id: i64, error: Option<String>) -> Result<(bool, i64)> {
+    let stopped = error.as_ref().is_some_and(|e| e.contains("stopped by the user"));
+    core.exec("UPDATE businesses SET auto_fails=CASE WHEN ?1 THEN auto_fails+1 ELSE 0 END, auto_next=?2+CASE WHEN ?1 THEN MIN(300*(auto_fails+1),3600) ELSE 0 END, auto=CASE WHEN ?3 THEN 0 ELSE auto END WHERE id=?4",
+        &[&(error.is_some() && !stopped), &now(), &stopped, &id])?;
+    if let Some(e) = error {
+        log(core, id, &format!("Not finished: {}", clip(&e, 300)))?;
+    }
+    let b = core.one("SELECT auto,auto_fails FROM businesses WHERE id=?", &[&id])?.unwrap_or_default();
+    Ok((b["auto"] == 1, b["auto_fails"].as_i64().unwrap_or(0)))
+}
+
+pub fn auto(core: &Ctx, id: i64, on: bool) -> Result<()> {
+    work::must_exist(core, "businesses", id)?;
+    core.exec("UPDATE businesses SET auto=?1, auto_next=0, auto_fails=0, status=CASE WHEN ?1 AND status IN ('paused','closed') THEN 'building' ELSE status END WHERE id=?2", &[&on, &id])?;
+    log(core, id, if on { "Automatic work switched on, no starting capital" } else { "Automatic work switched off" })?;
+    if !on {
+        // A step already under way would go on without the money rules.
+        for r in core.q("SELECT id FROM runs WHERE status='running' AND conv LIKE 'run:business-'||?||'-%'", &[&id])? {
+            if let Some(c) = core.running.lock().unwrap().get(r["id"].as_str().unwrap_or("")) {
+                c.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    tick(core)
+}
+
+/// Starts the next automatic step. One at a time and in turn, since businesses usually share one local model.
+pub fn tick(core: &Ctx) -> Result<()> {
+    if !BUSY.lock().unwrap().is_empty() {
+        return Ok(());
+    }
+    if let Some(b) = core.one("SELECT id FROM businesses WHERE auto=1 AND auto_next<=? AND status NOT IN ('paused','closed') ORDER BY auto_next LIMIT 1", &[&now()])? {
+        work_on(core, b["id"].as_i64().unwrap_or(0))?;
+    }
+    Ok(())
+}
+
+/// A message from the user in the conversation of a business, or the continuation of one that stopped.
+pub fn talk(core: &Ctx, id: i64, text: &str, resume: Option<String>) -> Result<()> {
+    // Messages are answered in order, like in the main conversation.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    work::must_exist(core, "businesses", id)?;
+    let text = text.trim().to_string();
+    if text.is_empty() && resume.is_none() {
+        bail!("write a message first");
+    }
+    let core = core.clone();
+    tokio::spawn(async move {
+        let _turn = TURN.lock().await;
+        let r = Box::pin(agent::run(&core, agent::Request { conv: home(id), text, kind: "business".into(), resume, ..Default::default() })).await;
+        if r.is_err() {
+            agent::report(&core, &home(id), "Business", r);
+        }
+    });
+    Ok(())
 }
 
 /// RANDOM GENERATE BUSINESS.
-pub fn generate(core: &Ctx, hint: &str) -> Result<String> {
+pub fn generate(core: &Ctx, hint: &str, auto: bool) -> Result<String> {
     let known: Vec<String> = core.q("SELECT name FROM businesses WHERE name!=?", &[&UNNAMED])?.iter().filter_map(|b| b["name"].as_str().map(str::to_owned)).collect();
     // A random starting point keeps repeated runs from converging on the same idea.
     const FIELDS: [&str; 16] = ["local services", "software for a narrow trade", "food and drink", "home and repair", "education", "health and fitness (non-medical)", "tourism", "pets", "sustainability and reuse", "events", "care for older people", "crafts and design", "business back office", "hobbies and collecting", "logistics", "digital content"];
@@ -402,14 +624,14 @@ pub fn generate(core: &Ctx, hint: &str) -> Result<String> {
     // The workspace exists from the start, so findings cannot land on another business and partial work stays visible.
     let slug = format!("idea-{}", crate::core::new_id());
     std::fs::create_dir_all(core.workspace.join("businesses").join(&slug))?;
-    let id = core.one("INSERT INTO businesses(name,slug,status,created) VALUES(?,?,'idea',?) RETURNING id", &[&UNNAMED, &slug, &now()])?.context("saving the business")?["id"].as_i64().unwrap_or(0);
+    let id = core.one("INSERT INTO businesses(name,slug,status,created,auto) VALUES(?,?,'idea',?,?) RETURNING id", &[&UNNAMED, &slug, &now(), &auto])?.context("saving the business")?["id"].as_i64().unwrap_or(0);
     let mut start = if hint.trim().is_empty() { format!("Start looking in: {}. Leave that field if the evidence points elsewhere.", FIELDS[pick]) } else { clip(hint.trim(), 700) };
     if !known.is_empty() {
         start.push_str(&format!(" It must differ from: {}.", clip(&known.join(", "), 200)));
     }
     log(core, id, &start)?;
-    work_on(core, id);
-    Ok(format!("run:business-{id}"))
+    work_on(core, id)?;
+    Ok(id.to_string())
 }
 
 #[cfg(test)]
@@ -471,6 +693,71 @@ mod tests {
         dashboard(&core, 1).unwrap();
         assert_eq!(count(&core, "dashboards", 1), 1);
         assert_eq!((of_run("run:business-12-idea-2"), of_run("run:ab")), (Some(12), None));
+        assert_eq!((of_run("business-3"), of_run("main"), of_run("businessman")), (Some(3), None, None));
+    }
+
+    #[test]
+    fn business_work_stays_out_of_the_chat() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
+        tool(&core, "business_save", &json!({ "name": "A" })).unwrap();
+        agent::report(&core, "run:business-1-report", "A", Ok("ready".into()));
+        agent::report(&core, &home(1), "", Err(anyhow::anyhow!("no model")));
+        agent::report(&core, "run:x", "Other", Ok("done".into()));
+        let n = |c: &str| core.q("SELECT content FROM messages WHERE conv=?", &[&c]).unwrap().iter().map(|m| m["content"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(n("business-1"), ["ready", "This task did not finish: no model"]);
+        assert_eq!(n("main"), ["**Other**\n\ndone"]);
+        work::delete(&core, "businesses", 1).unwrap();
+        assert!(n("business-1").is_empty(), "the next business gets the same id");
+    }
+
+    #[test]
+    fn one_job_at_a_time() {
+        let first = Busy::claim(-1).unwrap();
+        assert!(Busy::claim(-1).is_none() && busy(-1), "a refused claim leaves the first one alone");
+        drop(first);
+        assert!(!busy(-1));
+    }
+
+    #[tokio::test]
+    async fn automatic_work_spends_only_what_it_earned() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
+        tool(&core, "business_save", &json!({ "name": "A" })).unwrap();
+        assert!(!automatic(&core, "run:business-1-step-x") && about(&core, "main").is_empty());
+        core.exec("UPDATE businesses SET auto=1", &[]).unwrap();
+        let conv = "run:business-1-step-x";
+        let mut run = agent::Run { id: "r".into(), conv: conv.into(), cancel: Default::default(), tainted: false, active: Default::default(), images: vec![], show: vec![], granted: Default::default(), only: &[] };
+        let call = crate::providers::ToolCall { id: "c".into(), name: "artcraft_generate".into(), args: json!({ "kind": "image", "model": "m", "prompt": "p" }), extra: Value::Null };
+        assert!(agent::step(&core, &mut run, &call).await.contains("costs money"));
+        let money = |kind: &str, n: f64| tool(&core, "business_money", &json!({ "business_id": 1, "kind": kind, "amount": n, "what": "x" }));
+        money("income", 20.0).unwrap();
+        assert!(money("expense", 5.0).is_err(), "income nobody confirmed cannot be spent");
+        confirm(&core, 1).unwrap();
+        assert!(confirm(&core, 1).is_err() && about(&core, conv).contains("20.00 euros"));
+        money("expense", 15.0).unwrap();
+        assert!(money("expense", 5.01).is_err() && money("expense", -5.0).is_err() && money("expense", f64::NAN).is_err() && money("gift", 1.0).is_err());
+        spend(&core, conv).unwrap();
+        assert!(spend(&core, conv).is_err(), "one reservation is one payment");
+        assert_eq!(available(&core, 1).unwrap(), 500);
+        let save = crate::providers::ToolCall { id: "s".into(), name: "business_save".into(), args: json!({ "name": "A", "status": "building" }), extra: Value::Null };
+        assert!(agent::step(&core, &mut run, &save).await.contains("Business 1 saved"), "no second business");
+        assert!(pays("button \"Acquista ora\" [ref=e1]") && pays("link \"Pay €5\"") && !pays("button \"Display\"") && !pays(""));
+    }
+
+    #[test]
+    fn automatic_work_goes_on_without_pause() {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("d"), &d.path().join("w"), Secrets::memory()).unwrap();
+        tool(&core, "business_save", &json!({ "name": "A" })).unwrap();
+        core.exec("UPDATE businesses SET auto=1", &[]).unwrap();
+        let wait = || core.one("SELECT auto_next FROM businesses", &[]).unwrap().unwrap()["auto_next"].as_i64().unwrap() - now();
+        assert_eq!(after(&core, 1, None).unwrap(), (true, 0));
+        assert!(wait() <= 0);
+        assert_eq!((after(&core, 1, Some("x".into())).unwrap(), after(&core, 1, Some("x".into())).unwrap()), ((true, 1), (true, 2)));
+        assert!((590..=600).contains(&wait()), "errors slow it down instead of switching it off");
+        assert!(step_text(&core, 1).unwrap().contains("Not finished: x"));
+        assert_eq!(after(&core, 1, Some("stopped by the user".into())).unwrap().0, false);
     }
 
     #[test]

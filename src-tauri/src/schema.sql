@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS kpis(id INTEGER PRIMARY KEY, business_id INTEGER NOT 
   name TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', target REAL, UNIQUE(business_id,name));
 CREATE TABLE IF NOT EXISTS kpi_points(id INTEGER PRIMARY KEY, kpi_id INTEGER NOT NULL REFERENCES kpis(id) ON DELETE CASCADE,
   day TEXT NOT NULL, value REAL NOT NULL, source TEXT NOT NULL CHECK(source IN('actual','estimate')), UNIQUE(kpi_id,day,source));
+-- In cents. 'reported' income is not available until the user confirms it; 'reserved' is an expense that no payment has used yet.
+CREATE TABLE IF NOT EXISTS money(id INTEGER PRIMARY KEY, business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  ts INTEGER NOT NULL, cents INTEGER NOT NULL, what TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN('reported','confirmed','reserved','spent')));
 CREATE TABLE IF NOT EXISTS business_log(id INTEGER PRIMARY KEY, business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE, ts INTEGER NOT NULL, entry TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open' CHECK(status IN('open','doing','done')),
